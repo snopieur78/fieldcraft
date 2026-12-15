@@ -440,6 +440,8 @@ fn the_view_state_round_trips_and_is_checked() {
 /// A small heat transfer result of step `Heat` on nodes 1 to 3.
 fn heat_result() -> fieldcraft_solver::HeatResult {
     fieldcraft_solver::HeatResult {
+        last_increment: None,
+        transfers: vec![],
         step: "Heat".into(),
         nodes: vec![1, 2, 3],
         times: vec![0.0, 0.5],

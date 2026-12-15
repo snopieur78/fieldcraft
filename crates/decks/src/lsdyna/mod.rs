@@ -204,7 +204,7 @@ fn control_units(units: Preset) -> [&'static str; 4] {
 }
 
 fn write_with(model: &Model, r: &Resolved, units: Preset) -> Result<Written> {
-    crate::refuse_fluid(FORMAT, model)?;
+    crate::check_step_support(FORMAT, model)?;
     let estimate = (model.nodes().len() + model.reference_points().len()) * 130 + model.elements().len() * 260;
     if estimate > MAX_DECK_BYTES {
         return Err(Error::Limit(format!("the deck would be about {estimate} bytes; at most {MAX_DECK_BYTES} are written")));

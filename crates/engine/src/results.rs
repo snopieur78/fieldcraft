@@ -1568,13 +1568,31 @@ pub fn fluid_ports(r: &FluidResult, frame: usize, display: &DisplaySystem) -> Va
 
 /// The heat balance of a heat transfer result: each heat load's flow into the body (`loads`:
 /// `{name, type, heat}`, negative out of it), the prescribed temperatures' total (`reactions`),
-/// and `imbalance`, their sum: about 0 in a steady state, the heat stored per time in a
-/// transient one. Heat flows (powers) in `display`.
+/// and the residual after storage. Loads are instantaneous, reactions and the
+/// transient balance use the final increment's θ weights.
 pub fn heat_flows(h: &HeatResult, display: &DisplaySystem) -> Value {
     let power = |w: f64| shown(Quantity::Power, w, display);
     let loads: Vec<Value> = h.loads.iter().map(|l| json!({"name": l.name, "type": l.kind, "heat": power(l.heat)})).collect();
     let applied: f64 = h.loads.iter().map(|l| l.heat).sum();
-    json!({"loads": loads, "reactions": power(h.reaction_total), "imbalance": power(applied + h.reaction_total)})
+    let mut flows = json!({"loads": loads, "reactions": power(h.reaction_total), "imbalance": power(applied + h.reaction_total)});
+    if !h.transfers.is_empty() {
+        flows["transfers"]=Value::Array(h.transfers.iter().map(|v|json!({
+            "name":v.name,"surface_a":v.surface_a,"surface_b":v.surface_b,"area":shown(Quantity::Area,v.area,display),"power_a_to_b":power(v.power)
+        })).collect());
+    }
+    if let Some(b) = h.last_increment {
+        flows["last_increment"] = json!({
+            "theta":b.theta, "duration":shown(Quantity::Time,b.duration,display),
+            "supplied":power(b.supplied),"stored":power(b.stored),
+            "energy":shown(Quantity::Energy,b.duration*b.stored,display),
+        });
+        flows["imbalance"] = json!(power(b.supplied + h.reaction_total - b.stored));
+    } else if h.times.len() > 1 {
+        // Old transient files lack the capacity term and may omit the
+        // preceding increment. A residual cannot be recovered from them.
+        flows["imbalance"] = Value::Null;
+    }
+    flows
 }
 
 /// A view as a reply shows it: its legend range in its field's unit, its slice position a

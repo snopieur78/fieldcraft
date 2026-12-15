@@ -71,7 +71,7 @@ use crate::{Error, Result};
 type Vec3 = fieldcraft_fem::frame::Vec3;
 
 /// Faces per main grid cell budget (the grid's cap is this times the faces).
-const GRID_CELLS_PER_FACE: usize = 4;
+pub(crate) const GRID_CELLS_PER_FACE: usize = 4;
 
 /// A secondary coefficient below this fraction of its node's total is round-off.
 const NEGLIGIBLE: f64 = 1e-12; // unit-factors: relative to the node's total

@@ -97,7 +97,7 @@ pub fn write(model: &Model, units: Preset) -> Result<String> {
 
 /// [`write`] for a model already expressed in `units` ([`crate::express`]) and resolved.
 pub fn write_resolved(model: &Model, r: &Resolved, units: Preset) -> Result<String> {
-    crate::refuse_fluid(FORMAT, model)?;
+    crate::check_step_support(FORMAT, model)?;
     let mut deck = Deck::new(model, r, model.steps().iter().collect());
     deck.plan()?;
     deck.emit(units)

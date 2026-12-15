@@ -563,9 +563,27 @@ fn final_source_and_flux_use_the_final_amplitude() {
     }
     let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
     assert!((r.applied_total - 7.0).abs() < 1e-10);
+    let b = r.last_increment.unwrap();
+    assert!((b.supplied - 3.5).abs() < 1e-10 && (b.stored - 3.5).abs() < 1e-10);
     assert_eq!(r.loads.len(), 2);
     for l in &r.loads {
         assert!((l.heat - if l.name == "source" { 5.0 } else { 2.0 }).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn weighted_reactions_close_the_last_increment() {
+    // One x-linear element. With the left end held, the free end's row
+    // is (1/3 + θ) ΔT = 5. The mean temperature rises by ΔT/2.
+    for theta in [0.5, 1.0] {
+        let mut g = unit_cube(theta);
+        hold(&mut g, "cold", 300.0, |p| near(p[0], 0.0));
+        g.load("source", Load::HeatSource { set: "all".into(), power: 10.0 });
+        let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        let b = r.last_increment.unwrap();
+        let stored = 2.5 / (1.0 / 3.0 + theta);
+        assert!((b.stored - stored).abs() < 1e-10);
+        assert!((r.reaction_total + 10.0 - stored).abs() < 1e-10);
     }
 }
 

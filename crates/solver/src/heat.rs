@@ -52,6 +52,7 @@
 //! mean is exact for linear elements, so the nodal temperatures are exact (H. S. Carslaw, J. C.
 //! Jaeger, *Conduction of Heat in Solids*, 2nd ed., Oxford 1959, §1.7).
 
+mod interface;
 use std::borrow::Cow;
 
 use fieldcraft_fem::element::{Extrapolation, extrapolation};
@@ -153,6 +154,7 @@ pub struct HeatMesh {
     pub layout: DofLayout,
     /// The materials with temperature tables (heat transfer is then nonlinear).
     pub variables: Vec<Variable>,
+    interfaces: Vec<interface::Interface>,
 }
 
 impl HeatMesh {
@@ -204,7 +206,7 @@ impl HeatMesh {
             .iter()
             .map(|l| model.node(*l).map(|n| n.xyz).ok_or_else(|| Error::Invalid(format!("node {l} is missing"))))
             .collect::<Result<_>>()?;
-        let mut mesh = HeatMesh { labels, xyz, elements: Vec::with_capacity(elements.len()), layout, variables };
+        let mut mesh = HeatMesh { labels, xyz, elements: Vec::with_capacity(elements.len()), layout, variables, interfaces: Vec::new() };
         for (label, kind, nodes, conductivity, capacity, variable) in elements {
             let idx: Vec<usize> = nodes.iter().filter_map(|n| mesh.layout.node(*n)).collect();
             let xyz = idx.iter().filter_map(|i| mesh.xyz.get(*i).copied()).collect();
@@ -286,6 +288,26 @@ pub struct LoadFlow {
     pub heat: f64,
 }
 
+/// Powers of the last accepted increment, in W. The capacity is evaluated
+/// with the same properties used to solve the increment (Hughes §8.2).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct IncrementBalance {
+    pub duration: f64,
+    pub theta: f64,
+    pub supplied: f64,
+    pub stored: f64,
+}
+
+/// Internal transfer at the last frame. Positive power leaves A and enters B.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct InterfaceFlow {
+    pub name: String,
+    pub surface_a: String,
+    pub surface_b: String,
+    pub area: f64,
+    pub power: f64,
+}
+
 /// The result of a heat transfer step.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HeatResult {
@@ -300,17 +322,23 @@ pub struct HeatResult {
     pub flux: Vec<[f64; 3]>,
     /// Heat flux at the integration points, at the end of the step.
     pub elements: Vec<ElementFlux>,
-    /// The heat each prescribed temperature supplies to the body at the end of the step
+    /// Heat supplied by each prescribed temperature, θ-weighted over the last
+    /// increment for a transient step
     /// (negative where it takes heat away; zero at free nodes).
     pub reaction: Vec<f64>,
     /// The heat each heat load carries into the body at the end of the step, in the step's
     /// order (negative where it takes heat away, as a convection to a colder sink or a
     /// radiation to colder surroundings does).
     pub loads: Vec<LoadFlow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transfers: Vec<InterfaceFlow>,
     /// Heat supplied by fluxes, convection, radiation and sources (at the end temperatures), and the total
     /// reaction heat flow; in a steady state they cancel.
     pub applied_total: f64,
     pub reaction_total: f64,
+    /// Absent for steady steps and older result files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_increment: Option<IncrementBalance>,
     pub stats: Stats,
     pub warnings: Vec<String>,
     /// The temperature tables read beyond their ranges, in kelvin: warnings the caller words
@@ -495,6 +523,9 @@ fn assemble(model: &Model, resolved: &Resolved, mesh: &HeatMesh, graph: &NodeGra
             _ => {}
         }
     }
+    for block in mesh.interfaces.iter().flat_map(|i| &i.blocks) {
+        add_block(&mut k, layout, &block.nodes, DofSet::TEMPERATURE, &block.matrix)?;
+    }
     Ok(HeatSystem { k, c, f, radiation, scaled })
 }
 
@@ -629,6 +660,15 @@ fn mul(a: &Csr, x: &[f64]) -> Vec<f64> {
     y
 }
 
+/// The beginning of the last increment may be absent from the saved frames.
+struct IncrementStart {
+    /// K T_n + r_n − f_n, at the same conductivity as the final solve.
+    residual: Vec<f64>,
+    supplied: f64,
+    theta: f64,
+    dt: f64,
+}
+
 /// The temperature history of a heat transfer or coupled step and what produced it.
 struct Solution {
     mesh: HeatMesh,
@@ -642,6 +682,7 @@ struct Solution {
     rate: Vec<f64>,
     /// The heat each node loses by radiation at the end temperatures (zero without radiation).
     radiated: Vec<f64>,
+    start: Option<IncrementStart>,
     factor_entries: usize,
     warnings: Vec<String>,
     ranges: Vec<TableRange>,
@@ -702,7 +743,17 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
         _ => None,
     };
     let mut mesh = HeatMesh::new(model, resolved, limits.max_dofs)?;
-    let graph = NodeGraph::new(mesh.labels.len(), mesh.elements.iter().map(|e| e.nodes.as_slice()));
+    mesh.interfaces = interface::build(model, resolved, &mesh, limits)?;
+    let solids = mesh.elements.iter().map(|e| e.nodes.as_slice());
+    let graph = if mesh.interfaces.is_empty() {
+        NodeGraph::new(mesh.labels.len(), solids)
+    } else {
+        // Include only local overlaps, before ordering, reduction and CSR allocation.
+        let blocks = mesh.interfaces.iter().flat_map(|i| &i.blocks).map(|b| b.nodes.as_slice());
+        let pattern: Vec<_> = solids.chain(blocks).collect();
+        NodeGraph::bounded(mesh.labels.len(), &pattern, limits.max_factor_entries)
+            .map_err(|n| Error::Limit(format!("thermal graph needs at least {n} entries")))?
+    };
     let mut warnings = Vec::new();
     let rows = tie_rows(model, resolved, &mesh, &mut warnings)?;
     let fixed = prescribed(model, resolved, &mesh, step)?;
@@ -733,6 +784,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
         supplied.into_iter().filter_map(|(a, g)| model.amplitude(&a).map(|a| (a, g))).collect();
     let n = mesh.labels.len();
     let mut p = Problem { model, resolved, step, limits, graph, mesh, eqs, radiation, k, c, f, taken, factored: None, entries: 0 };
+    let mut start = None;
     let (times, frames, rate, radiated) = match transient.filter(|_| p.c.is_some()) {
         Some(tr) => {
             let steps = tr.increments();
@@ -790,6 +842,23 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                     Ok::<_, Error>((a, rhs))
                 };
                 let (next, lost) = p.settle(t.clone(), tr.theta * dt, system).map_err(|e| at_increment(e, i))?;
+                if i == steps {
+                    // Frame thinning may omit T_n. Form the old endpoint here, with
+                    // the very same K as in the final, converged θ equation.
+                    let mut old = mul(&p.k, &t);
+                    for ((x, r), f) in old.iter_mut().zip(&radiated).zip(&p.f) {
+                        *x += r - f;
+                    }
+                    for (a, g) in &supplied {
+                        let w = a.value(t_start);
+                        for (x, y) in old.iter_mut().zip(g) {
+                            *x -= w * y;
+                        }
+                    }
+                    let supplied =
+                        if tr.theta == 1.0 { 0.0 } else { load_flows(model, resolved, &p.mesh, step, &t, t_start)?.iter().map(|l| l.heat).sum() };
+                    start = Some(IncrementStart { residual: old, supplied, theta: tr.theta, dt });
+                }
                 radiated = lost;
                 previous = std::mem::replace(&mut t, next);
                 if i % every == 0 || i == steps {
@@ -797,7 +866,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                     times.push(if i == steps { tr.end_time } else { i as f64 * dt });
                 }
             }
-            // The heat supplied at the end, which the reactions balance.
+            // The instantaneous heat supplied at the end of the step.
             for (a, g) in &supplied {
                 let w = a.value(tr.end_time);
                 for (x, y) in p.f.iter_mut().zip(g) {
@@ -825,7 +894,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
     };
     let ranges = p.mesh.ranges(&frames, transient.is_some());
     let Problem { mesh, eqs, k, c, f, entries: factor_entries, .. } = p;
-    Ok(Solution { mesh, eqs, k, c, f, times, frames, rate, radiated, factor_entries, warnings, ranges })
+    Ok(Solution { mesh, eqs, k, c, f, times, frames, rate, radiated, start, factor_entries, warnings, ranges })
 }
 
 /// The increment an error of a transient step happened in, when it is a radiation solve that
@@ -1014,19 +1083,40 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
     // K T plus what radiates away.
     let out: Vec<f64> = kt.iter().zip(&s.radiated).map(|(a, b)| a + b).collect();
     let ct = s.c.as_ref().map(|c| mul(c, &s.rate));
-    let residual: Vec<f64> =
-        out.iter().zip(&s.f).enumerate().map(|(i, (o, f))| o + ct.as_ref().and_then(|c| c.get(i)).copied().unwrap_or(0.0) - f).collect();
+    let mut residual: Vec<f64> = out.iter().zip(&s.f).map(|(o, f)| o - f).collect();
+    // Count only external loads. Summing K T would rely on cancellation of
+    // the (potentially much larger) conduction and internal interface terms.
+    let loads = load_flows(model, &resolved, &s.mesh, step, t, s.times.last().copied().unwrap_or_default())?;
+    let applied_total: f64 = loads.iter().map(|l| l.heat).sum();
+    let last_increment = if let (Some(old), Some(storage)) = (&s.start, ct) {
+        let theta = old.theta;
+        for (x, y) in residual.iter_mut().zip(&old.residual) {
+            *x = theta * *x + (1.0 - theta) * y;
+        }
+        let supplied = theta * applied_total + (1.0 - theta) * old.supplied;
+        let stored = storage.iter().sum();
+        for (x, c) in residual.iter_mut().zip(storage) {
+            *x += c;
+        }
+        Some(IncrementBalance { duration: old.dt, theta, supplied, stored })
+    } else {
+        None
+    };
     let reaction = s.eqs.reactions_of(&residual);
-    // Heat supplied: fluxes and sources, and convection and radiation at the end temperatures,
-    // Σ (f − K_film T − r) = Σ (f − K T − r) since conduction alone has zero row sums.
-    let applied_total: f64 = out.iter().zip(&s.f).map(|(a, b)| b - a).sum();
     let reaction_total: f64 = reaction.iter().sum();
     let (flux, elements) = fluxes(&s.mesh, t)?;
-    let loads = load_flows(model, &resolved, &s.mesh, step, t, s.times.last().copied().unwrap_or_default())?;
+    let transfers = s.mesh.interfaces.iter().map(|i| i.flow(t)).collect::<Result<_>>()?;
     // Measured against the gross heat flows, which cancel in the net sums.
     let scale = reaction.iter().chain(&s.f).chain(&s.radiated).map(|v| v.abs()).sum::<f64>();
-    if s.c.is_none() && scale > 0.0 && (applied_total + reaction_total).abs() > crate::system::BALANCE_TOLERANCE * scale {
-        warnings.push(format!("heat supplied and removed differ by {:.3e}", (applied_total + reaction_total).abs()));
+    let (net, scale) = match last_increment {
+        Some(b) => (b.supplied + reaction_total - b.stored, scale + b.stored.abs() + b.supplied.abs()),
+        None => (applied_total + reaction_total, scale),
+    };
+    if !net.is_finite() || !scale.is_finite() || !applied_total.is_finite() || last_increment.is_some_and(|b| !(b.stored * b.duration).is_finite()) {
+        return Err(Error::Invalid("non-finite heat balance".into()));
+    }
+    if scale > 0.0 && net.abs() > crate::system::BALANCE_TOLERANCE * scale {
+        warnings.push(format!("heat supplied and removed differ by {:.3e}", net.abs()));
     }
     let stats = Stats { dofs: s.mesh.layout.dofs(), equations: s.eqs.neq(), factor_entries: s.factor_entries, lanczos_vectors: 0 };
     Ok(HeatResult {
@@ -1038,8 +1128,10 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
         elements,
         reaction,
         loads,
+        transfers,
         applied_total,
         reaction_total,
+        last_increment,
         stats,
         warnings,
         table_ranges: s.ranges,

@@ -78,6 +78,14 @@ fn harmonic_no_frames() -> HarmonicResult {
 /// Four times over four nodes, with flux, reaction, two elements and two loads.
 fn heat() -> HeatResult {
     HeatResult {
+        last_increment: Some(fieldcraft_solver::heat::IncrementBalance { duration: 1.0, theta: 0.5, supplied: 10.0, stored: 19.5 }),
+        transfers: vec![fieldcraft_solver::heat::InterfaceFlow {
+            name: "gap".into(),
+            surface_a: "hot".into(),
+            surface_b: "cold".into(),
+            area: 0.5,
+            power: -6.0,
+        }],
         step: "Heat".into(),
         nodes: vec![1, 2, 3, 4],
         times: vec![0.0, 0.5, 1.0, 2.0],
@@ -107,6 +115,8 @@ fn heat() -> HeatResult {
 /// A transient heat result with no flux and no reaction: both fields are absent.
 fn heat_transient() -> HeatResult {
     HeatResult {
+        last_increment: None,
+        transfers: vec![],
         step: "Transient".into(),
         nodes: vec![1, 2],
         times: vec![0.0, 1.0],
@@ -259,6 +269,21 @@ fn heat_round_trip() -> Result<(), Error> {
     let r = heat();
     assert_eq!(round_trip_heat(&r)?, r);
     Ok(())
+}
+
+#[test]
+fn heat_rejects_invalid_balance_and_interface_metadata() {
+    let mut r = heat();
+    r.transfers[0].area = 0.0;
+    assert!(invalid(&round_trip_heat(&r)));
+    let mut r = heat();
+    r.transfers[0].power = f64::INFINITY;
+    assert!(invalid(&round_trip_heat(&r)));
+    let mut r = heat();
+    let b = r.last_increment.as_mut().unwrap();
+    b.duration = f64::MAX;
+    // Both factors are finite but the energy of the increment overflows.
+    assert!(invalid(&round_trip_heat(&r)));
 }
 
 /// A transient heat result with flux and reaction empty reads back equal.
