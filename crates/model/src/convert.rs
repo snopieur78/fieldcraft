@@ -800,6 +800,7 @@ impl Model {
             couplings: _,
             contacts,
             ties,
+            thermal_couplings,
             bonds,
             cyclic_symmetries,
             masses,
@@ -838,6 +839,10 @@ impl Model {
             each(&mut rp.xyz, Q::Length, f);
         }
         contacts.values_mut().for_each(|c| c.friction.quantities(f));
+        for c in thermal_couplings.values_mut() {
+            f(Q::Length, &mut c.max_gap);
+            f(Q::HeatTransferCoefficient, &mut c.conductance);
+        }
         for t in ties.values_mut() {
             if let Some(p) = &mut t.position_tolerance {
                 f(Q::Length, p);
@@ -963,6 +968,7 @@ impl Model {
         keep_map(&self.sections, &c.sections, &b.sections, &mut out.sections);
         keep_map(&self.reference_points, &c.reference_points, &b.reference_points, &mut out.reference_points);
         keep_map(&self.contacts, &c.contacts, &b.contacts, &mut out.contacts);
+        keep_map(&self.thermal_couplings, &c.thermal_couplings, &b.thermal_couplings, &mut out.thermal_couplings);
         keep_map(&self.ties, &c.ties, &b.ties, &mut out.ties);
         keep_map(&self.bonds, &c.bonds, &b.bonds, &mut out.bonds);
         keep_map(&self.cyclic_symmetries, &c.cyclic_symmetries, &b.cyclic_symmetries, &mut out.cyclic_symmetries);

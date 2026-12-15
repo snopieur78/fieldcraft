@@ -28,6 +28,7 @@ pub enum Kind {
     Coupling,
     Contact,
     Tie,
+    ThermalCoupling,
     Bond,
     PointMass,
     Spring,
@@ -51,6 +52,7 @@ impl Kind {
             Kind::Coupling => "coupling",
             Kind::Contact => "contact",
             Kind::Tie => "tie",
+            Kind::ThermalCoupling => "thermal coupling",
             Kind::Bond => "bond",
             Kind::PointMass => "point mass",
             Kind::Spring => "spring",
@@ -112,6 +114,7 @@ impl Model {
             Kind::ReferencePoint => rekey(&mut self.reference_points, what, from, to)?,
             Kind::Coupling => rekey(&mut self.couplings, what, from, to)?,
             Kind::Contact => rekey(&mut self.contacts, what, from, to)?,
+            Kind::ThermalCoupling => rekey(&mut self.thermal_couplings, what, from, to)?,
             Kind::Tie => rekey(&mut self.ties, what, from, to)?,
             Kind::Bond => rekey(&mut self.bonds, what, from, to)?,
             Kind::PointMass => rekey(&mut self.masses, what, from, to)?,
@@ -142,6 +145,7 @@ impl Model {
             Kind::ReferencePoint => self.reference_points.contains_key(name),
             Kind::Coupling => self.couplings.contains_key(name),
             Kind::Contact => self.contacts.contains_key(name),
+            Kind::ThermalCoupling => self.thermal_couplings.contains_key(name),
             Kind::Tie => self.ties.contains_key(name),
             Kind::Bond => self.bonds.contains_key(name),
             Kind::PointMass => self.masses.contains_key(name),
@@ -299,7 +303,15 @@ impl Model {
                     self.suppressed_datums.insert(to.to_string());
                 }
             }
-            Kind::Section | Kind::Coupling | Kind::Contact | Kind::Tie | Kind::Bond | Kind::PointMass | Kind::Spring | Kind::Connector => {}
+            Kind::Section
+            | Kind::Coupling
+            | Kind::Contact
+            | Kind::Tie
+            | Kind::ThermalCoupling
+            | Kind::Bond
+            | Kind::PointMass
+            | Kind::Spring
+            | Kind::Connector => {}
         }
     }
 
@@ -316,6 +328,10 @@ impl Model {
                 }
                 crate::ContactSurfaces::General { surface } => swap_opt(surface, from, to),
             }
+        }
+        for c in self.thermal_couplings.values_mut() {
+            swap(&mut c.surface_a, from, to);
+            swap(&mut c.surface_b, from, to);
         }
         for t in self.ties.values_mut() {
             swap(&mut t.main, from, to);

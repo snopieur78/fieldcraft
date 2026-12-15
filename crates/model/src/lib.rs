@@ -71,6 +71,7 @@ pub mod seeds;
 pub mod sets;
 pub mod sizes;
 pub mod steps;
+pub mod thermal_coupling;
 pub mod tie;
 pub mod units;
 pub mod virtual_faces;
@@ -125,6 +126,7 @@ pub use steps::{
     MIN_HHT_ALPHA, MassScaling, NonlinearStatic, OutputVariable, Procedure, RigidWall, Spacing, Steady, Step, StepInputs, StressRate, Tolerances,
     Transient, Turbulence, WallModel, WallTreatment,
 };
+pub use thermal_coupling::ThermalCoupling;
 pub use tie::Tie;
 pub use units::DisplaySystem;
 pub use virtual_faces::{Defeature, FaceMerge, FaceSplit, Midsurface, Stitch};
@@ -228,6 +230,8 @@ pub struct Model {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     ties: BTreeMap<String, Tie>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    thermal_couplings: BTreeMap<String, ThermalCoupling>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     bonds: BTreeMap<String, Bond>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     cyclic_symmetries: BTreeMap<String, CyclicSymmetry>,
@@ -330,6 +334,8 @@ struct ModelData {
     contacts: BTreeMap<String, Contact>,
     #[serde(default)]
     ties: BTreeMap<String, Tie>,
+    #[serde(default)]
+    thermal_couplings: BTreeMap<String, ThermalCoupling>,
     #[serde(default)]
     bonds: BTreeMap<String, Bond>,
     #[serde(default)]
@@ -441,6 +447,9 @@ impl TryFrom<ModelData> for Model {
         }
         for (n, v) in d.ties {
             m.add_tie(&n, v)?;
+        }
+        for (n, v) in d.thermal_couplings {
+            m.add_thermal_coupling(&n, v)?;
         }
         for (n, v) in d.bonds {
             m.add_bond(&n, v)?;
@@ -651,6 +660,7 @@ impl Model {
             couplings: self.couplings.clone(),
             contacts: self.contacts.clone(),
             ties: self.ties.clone(),
+            thermal_couplings: self.thermal_couplings.clone(),
             bonds: self.bonds.clone(),
             cyclic_symmetries: self.cyclic_symmetries.clone(),
             masses: self.masses.clone(),
@@ -730,7 +740,7 @@ impl Model {
     }
 
     /// Counts of each kind of definition, for summaries.
-    pub fn definition_counts(&self) -> [(&'static str, usize); 27] {
+    pub fn definition_counts(&self) -> [(&'static str, usize); 28] {
         [
             ("sets", self.sets.len()),
             ("materials", self.materials.len()),
@@ -739,6 +749,7 @@ impl Model {
             ("couplings", self.couplings.len()),
             ("contacts", self.contacts.len()),
             ("ties", self.ties.len()),
+            ("thermal_couplings", self.thermal_couplings.len()),
             ("bonds", self.bonds.len()),
             ("cyclic_symmetries", self.cyclic_symmetries.len()),
             ("masses", self.masses.len()),
