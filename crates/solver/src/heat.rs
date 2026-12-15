@@ -44,7 +44,7 @@
 //! moves by more than [`PICARD_TOLERANCE`] of the largest; the steady step starts from the
 //! constants, each transient increment from the previous one's temperatures and properties
 //! (fully implicit in the properties). At most [`MAX_PICARD_ITERATIONS`] solves per step or
-//! increment (without radiation); a run that stops there says so in its warnings. With radiation
+//! increment (without radiation); a run that does not converge stops with an error. With radiation
 //! as well, the two share one loop ([`Problem::settle`]): each Newton iteration first takes the
 //! properties at the last temperatures, and the solve ends when the heat balances and the
 //! properties have settled, within [`MAX_RADIATION_ITERATIONS`]. With a conductivity linear in the
@@ -266,14 +266,6 @@ impl HeatMesh {
 fn settled(previous: &[f64], next: &[f64]) -> bool {
     let scale = next.iter().fold(0.0f64, |m, t| m.max(t.abs()));
     previous.iter().zip(next).all(|(a, b)| (a - b).abs() <= PICARD_TOLERANCE * scale)
-}
-
-/// The warning of a Picard iteration that stopped at its cap of `solves`; `what` names the step
-/// or increment.
-fn unsettled(what: &str, solves: usize) -> String {
-    format!(
-        "the temperature-dependent properties did not settle in {solves} solves ({what}): the temperatures are those of the last solve; a property that changes steeply with the temperature, or shorter increments, need more"
-    )
 }
 
 /// The heat flux in one element.
@@ -529,7 +521,7 @@ fn load_faces(model: &Model, resolved: &Resolved, mesh: &HeatMesh, name: &str, l
 /// The heat each of the step's heat loads carries into the body at temperatures `t`: a flux
 /// ∫q dA, a source ∫Q dV, a convection h ∫(T∞ − T) dA, a radiation ε σ ∫(T_amb⁴ − T⁴) dA
 /// (negative where it carries heat away).
-fn load_flows(model: &Model, resolved: &Resolved, mesh: &HeatMesh, step: &Step, t: &[f64]) -> Result<Vec<LoadFlow>> {
+fn load_flows(model: &Model, resolved: &Resolved, mesh: &HeatMesh, step: &Step, t: &[f64], time: f64) -> Result<Vec<LoadFlow>> {
     let mut out = Vec::new();
     for name in &step.loads {
         let Some(load) = model.load(name).filter(|l| l.is_thermal()) else { continue };
@@ -559,6 +551,9 @@ fn load_flows(model: &Model, resolved: &Resolved, mesh: &HeatMesh, step: &Step, 
                 }
             }
             _ => continue,
+        }
+        if let Some(a) = model.load_amplitude(name).and_then(|n| model.amplitude(n)) {
+            heat *= a.value(time);
         }
         out.push(LoadFlow { name: name.clone(), kind: load.kind().to_string(), heat });
     }
@@ -747,7 +742,6 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
             let mut radiated = radiate(&p.radiation, &p.mesh.layout, &t, None)?.0;
             let mut previous = t.clone();
             let (mut frames, mut times) = (vec![t.clone()], vec![0.0]);
-            let mut stopped = None;
             // A = C + θΔt K and B = C − (1 − θ)Δt K, built once when nothing makes them follow
             // the temperature.
             let scaled = |p: &Problem| -> Result<(Csr, Csr)> {
@@ -795,19 +789,13 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                     }
                     Ok::<_, Error>((a, rhs))
                 };
-                let (next, lost, settled) = p.settle(t.clone(), tr.theta * dt, system).map_err(|e| at_increment(e, i))?;
-                if !settled {
-                    stopped.get_or_insert(i);
-                }
+                let (next, lost) = p.settle(t.clone(), tr.theta * dt, system).map_err(|e| at_increment(e, i))?;
                 radiated = lost;
                 previous = std::mem::replace(&mut t, next);
                 if i % every == 0 || i == steps {
                     frames.push(t.clone());
                     times.push(if i == steps { tr.end_time } else { i as f64 * dt });
                 }
-            }
-            if let Some(i) = stopped {
-                warnings.push(unsettled(&format!("first in increment {i}"), p.cap()));
             }
             // The heat supplied at the end, which the reactions balance.
             for (a, g) in &supplied {
@@ -831,10 +819,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                 }
                 vec![start; n]
             };
-            let (t, radiated, settled) = p.settle(start, 1.0, |p: &Problem| Ok((Cow::Owned(p.k.clone()), p.f.clone())))?;
-            if !settled {
-                warnings.push(unsettled("the steady step", p.cap()));
-            }
+            let (t, radiated) = p.settle(start, 1.0, |p: &Problem| Ok((Cow::Owned(p.k.clone()), p.f.clone())))?;
             (vec![0.0], vec![t], vec![0.0; n], radiated)
         }
     };
@@ -923,15 +908,8 @@ impl Problem<'_> {
     /// the largest net heat flow at a node, |g| + |A T| + s |r|, plus its own round-off,
     /// [`ROUND_OFF`] (|g| + |A| |T| + s |r|), and the last solve moved no temperature by more
     /// than [`PICARD_TOLERANCE`] from those its properties were taken at. At most
-    /// [`Problem::cap`] solves; radiation still out of balance then is an error, properties that
-    /// have not settled are reported by the `false` returned. Returns T, r(T) and whether the
-    /// properties settled.
-    fn settle<'f>(
-        &mut self,
-        start: Vec<f64>,
-        s: f64,
-        system: impl Fn(&Problem) -> Result<(Cow<'f, Csr>, Vec<f64>)>,
-    ) -> Result<(Vec<f64>, Vec<f64>, bool)> {
+    /// [`Problem::cap`] solves. Returns T and r(T) only after both criteria are met.
+    fn settle<'f>(&mut self, start: Vec<f64>, s: f64, system: impl Fn(&Problem) -> Result<(Cow<'f, Csr>, Vec<f64>)>) -> Result<(Vec<f64>, Vec<f64>)> {
         let radiating = !self.radiation.is_empty();
         let variable = !self.mesh.variables.is_empty();
         let cap = self.cap();
@@ -954,7 +932,7 @@ impl Problem<'_> {
             }
             if !radiating {
                 if solved && steady {
-                    return Ok((t, lost, true));
+                    return Ok((t, lost));
                 }
                 if k == cap {
                     break;
@@ -979,8 +957,10 @@ impl Problem<'_> {
             let (out, terms) = (self.eqs.restrict(&out), self.eqs.restrict(&terms));
             residual = out.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
             balanced = out.iter().zip(&terms).all(|(r, size)| r.abs() <= RADIATION_TOLERANCE * flows + ROUND_OFF * size.abs());
-            if balanced && steady {
-                return Ok((t, lost, true));
+            // The initial field has not yet been expanded through the prescribed
+            // values and ties. Zero residual on the free rows alone cannot accept it.
+            if solved && balanced && steady {
+                return Ok((t, lost));
             }
             if k == cap {
                 break;
@@ -994,7 +974,7 @@ impl Problem<'_> {
                 "the radiation did not settle in {cap} Newton iterations (heat out of balance {residual:.3e} against flows of {flows:.3e})"
             )));
         }
-        Ok((t, lost, false))
+        Err(Error::NotConverged(format!("temperature-dependent properties did not settle in {cap} solves")))
     }
 }
 
@@ -1042,7 +1022,7 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
     let applied_total: f64 = out.iter().zip(&s.f).map(|(a, b)| b - a).sum();
     let reaction_total: f64 = reaction.iter().sum();
     let (flux, elements) = fluxes(&s.mesh, t)?;
-    let loads = load_flows(model, &resolved, &s.mesh, step, t)?;
+    let loads = load_flows(model, &resolved, &s.mesh, step, t, s.times.last().copied().unwrap_or_default())?;
     // Measured against the gross heat flows, which cancel in the net sums.
     let scale = reaction.iter().chain(&s.f).chain(&s.radiated).map(|v| v.abs()).sum::<f64>();
     if s.c.is_none() && scale > 0.0 && (applied_total + reaction_total).abs() > crate::system::BALANCE_TOLERANCE * scale {

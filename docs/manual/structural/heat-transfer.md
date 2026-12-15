@@ -156,14 +156,13 @@ mean of its nodal temperatures (linear between table points, the end value outsi
 the system is assembled, factored and solved again until no temperature moves by more than
 10⁻¹⁰ of the largest, at most 100 solves for a steady step or for each increment (fully
 implicit: the properties at the end of the increment). The steady step starts from the
-constants, each increment from the previous one's temperatures; a run that stops at the cap,
-or whose temperatures leave a table the step reads (a steady step reads the conductivity
-alone), says so in its warnings. With radiation as well, both nonlinearities share one loop:
-each Newton iteration first takes the properties at the last temperatures (reassembling K and C),
+constants and each increment from the previous one's temperatures. A run that reaches the cap
+without convergence stops with an error. Temperatures outside a table's range produce a warning.
+With radiation as well, both nonlinearities share one loop.
+Each Newton iteration first takes the properties at the last temperatures (reassembling K and C),
 then linearises the radiation there, and the solve ends when the heat balances (the radiation's
 criterion above) and the properties have settled (the 10⁻¹⁰ above), within the radiation's 50
-iterations; radiation still out of balance then is "did not converge", properties still moving a
-warning. With k linear in T across a slab held at T₀ and T₁, the
+iterations. Failure of either criterion stops the calculation. With k linear in T across a slab held at T₀ and T₁, the
 Kirchhoff transform θ = ∫k dT is linear in x (Carslaw and Jaeger 1959, §1.7) and linear elements
 reproduce it exactly at the nodes: `crates/solver/tests/temperature_dependent.rs` checks this with
 the library's EN 1993-1-2 steel curve (20 to 700 C, the profile sagging 45 K below the straight
