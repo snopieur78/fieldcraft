@@ -1946,6 +1946,7 @@ pub const RENAME: &[Field] = &[
             ("coupling", "Coupling"),
             ("contact", "Contact"),
             ("tie", "Tie"),
+            ("thermal_coupling", "Thermal coupling"),
             ("point_mass", "Point mass"),
             ("spring", "Spring"),
             ("connector", "Connector"),
@@ -2130,6 +2131,22 @@ pub const CONTACT_EDIT: &[Field] = &[
     PENALTY,
     PENETRATION,
 ];
+const SIDE_A: Field = reference("surface_a", "Surface A", C::Set).help("Face set on the first solid. Positive power leaves this side.").req();
+const SIDE_B: Field =
+    reference("surface_b", "Surface B", C::Set).help("Opposing face set. Both planes must be fully covered, with separate nodes.").req();
+const CONDUCTANCE: Field =
+    positive("conductance", "Conductance per area", D::FilmCoefficient).help("Constant heat transfer coefficient between the two surfaces.").req();
+const GAP: Field = num("max_gap", "Maximum gap", D::Length).help("Largest permitted normal separation. Use zero for coincident faces.").def("0");
+pub const THERMAL_CREATE: &[Field] = &[NAME, SIDE_A, SIDE_B, CONDUCTANCE, GAP];
+pub const THERMAL_EDIT: &[Field] = &[
+    reference("name", "Thermal coupling", C::ThermalCoupling).help("Choose the existing thermal coupling to edit.").req(),
+    SIDE_A,
+    SIDE_B,
+    CONDUCTANCE,
+    GAP,
+];
+pub const THERMAL_DELETE: &[Field] = existing!("Thermal coupling", C::ThermalCoupling);
+
 pub const TIE: &[Field] = &[
     NAME,
     reference("main", "Main surface", C::Set).help("The surface the secondary is tied to; usually the coarser mesh.").req(),

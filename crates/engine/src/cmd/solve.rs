@@ -53,7 +53,7 @@ pub const NONLINEAR: CommandSpec = CommandSpec {
 pub const HEAT: CommandSpec = CommandSpec {
     id: "solve.heat",
     label: "Solve Heat Transfer Step",
-    params: r#"{"step": "Heat", "max_dofs": 6000000, "max_factor_entries": 400000000, "threads": 8} — steady or transient heat conduction of a heat transfer step (the only one when `step` is left out): temperatures, heat flux and the heat flow at prescribed temperatures, kept in the session; `max_dofs` may only be lowered; `max_factor_entries` and `threads` as for solve.static"#,
+    params: r#"{"step": "Heat", "max_dofs": 6000000, "max_factor_entries": 400000000, "threads": 8} — steady or transient heat conduction of a heat transfer step (the only one when `step` is left out). Returns temperatures, heat flux and `heat_flows` with final loads, prescribed reactions, imbalance, internal transfers and the last transient increment's storage and weighted powers. Results stay in the session. `max_dofs` may only be lowered. `max_factor_entries` and `threads` as for solve.static"#,
     form: Some(super::forms::SOLVE_STATIC),
     kind: CommandKind::Model,
     requires: &[Requirement::Analysable, Requirement::ElementMaterial, Requirement::ElementSection, Requirement::Step],
@@ -4457,6 +4457,72 @@ pub(crate) mod tests {
             panic!("a general profile")
         };
         assert!((area / 2e-6 - 1.0).abs() < 1e-12 && (iy / (p.iy * 1e-12) - 1.0).abs() < 1e-12, "stored in SI: {area} {iy}");
+    }
+
+    #[test]
+    fn thermal_coupling_survives_reopen_and_edits_invalidate_results() {
+        let mut s = Session::default();
+        s.execute("model.units", &json!({"system":"m-kg-s-N-Pa"})).unwrap();
+        pressed_blocks(&mut s);
+        s.run_script(&json!([
+            {"command":"model.material.edit","params":{"name":"Mat","elastic":{"type":"isotropic","young":1000,"poisson":0},"thermal":{"conductivity":1}}},
+            {"command":"model.boundary_condition.create","params":{"name":"hot","type":"temperature","target":{"set":"lower_top"},"value":573.15}},
+            {"command":"model.boundary_condition.create","params":{"name":"cold","type":"temperature","target":{"set":"upper_bottom"},"value":323.15}},
+            {"command":"model.step.create","params":{"name":"Heat","procedure":{"type":"heat_transfer"},"boundary_conditions":["hot","cold"]}},
+            {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"lower_top","surface_b":"upper_bottom","conductance":4}}
+        ])).unwrap();
+        let solve = |s: &mut Session| s.execute("solve.heat", &json!({"step":"Heat"})).unwrap()["heat_flows"].clone();
+        let check = |flows: Value, want: f64| {
+            let t = &flows["transfers"][0];
+            assert_eq!(t["name"], "Gap");
+            assert_eq!(t["surface_a"], "lower_top");
+            assert_eq!(t["surface_b"], "upper_bottom");
+            assert!((t["area"].as_f64().unwrap() - 1.).abs() < 1e-10, "{flows}");
+            assert!((t["power_a_to_b"].as_f64().unwrap() - want).abs() < 1e-8, "{flows}");
+            assert!(flows["imbalance"].as_f64().unwrap().abs() < 1e-8, "{flows}");
+        };
+        check(solve(&mut s), 1000.);
+        for writer in fieldcraft_decks::FORMATS {
+            let err = writer.write(&s.model, fieldcraft_model::units::Preset::MKgS).unwrap_err();
+            assert!(err.to_string().contains("thermal coupling `Gap`"), "{err}");
+        }
+        let path = std::env::temp_dir().join(format!("fieldcraft-conductance-{}.fieldcraft", std::process::id()));
+        s.execute("file.save_as", &json!({"path":path})).unwrap();
+        let mut reopened = Session::default();
+        reopened.execute("file.open", &json!({"path":path})).unwrap();
+        let _ = std::fs::remove_file(path);
+        reopened.execute("results.contour", &json!({"step":"Heat","field":"temperature"})).unwrap();
+        check(reopened.results_report()["heat_flows"].clone(), 1000.);
+        let edit = |h: f64| json!({"name":"Gap","surface_a":"lower_top","surface_b":"upper_bottom","conductance":h});
+        assert!(reopened.execute("interaction.thermal.edit", &edit(-1.)).is_err());
+        assert!(reopened.result("Heat").is_some());
+        reopened.execute("interaction.thermal.edit", &edit(2.)).unwrap();
+        assert!(reopened.result("Heat").is_none());
+        check(solve(&mut reopened), 500.);
+        reopened.execute("interaction.thermal.delete", &json!({"name":"Gap"})).unwrap();
+        assert!(reopened.result("Heat").is_none());
+    }
+
+    #[test]
+    fn heat_flows_display_the_energy_of_the_last_increment() {
+        let mut s = Session::default();
+        cantilever(&mut s);
+        s.run_script(&json!([
+            {"command":"model.material.edit","params":{"name":"Mat","elastic":{"type":"isotropic","young":1000,"poisson":0},"density":1,"thermal":{"conductivity":1,"specific_heat":1}}},
+            {"command":"model.load.create","params":{"name":"Source","type":"heat_source","set":"all","power":8}},
+            {"command":"model.step.create","params":{"name":"Heating","procedure":{"type":"heat_transfer","transient":{"initial_temperature":20,"end_time":1,"increment":0.25,"theta":0.5}},"loads":["Source"]}}
+        ])).unwrap();
+        let r = s.execute("solve.heat", &json!({"step":"Heating"})).unwrap();
+        let flows = &r["heat_flows"];
+        assert_eq!(s.results_report()["heat_flows"], *flows);
+        let last = &flows["last_increment"];
+        let supplied = flows["loads"][0]["heat"].as_f64().unwrap();
+        assert_eq!(last["duration"], 0.25);
+        assert_eq!(last["theta"], 0.5);
+        assert!(supplied > 0. && flows["imbalance"].as_f64().unwrap().abs() < 1e-8 * supplied, "{flows}");
+        assert!((last["stored"].as_f64().unwrap() - supplied).abs() < 1e-8 * supplied);
+        // The default display uses milliwatts, seconds and millijoules.
+        assert!((last["energy"].as_f64().unwrap() - supplied * 0.25).abs() < 1e-8 * supplied);
     }
 
     /// A heat balance per load: the convection `Air` carries away what the heater's prescribed

@@ -730,6 +730,14 @@ pub static CATALOGUE: &[Capability] = &[
         &["interaction.tie.edit", "interaction.tie.delete"],
     ),
     ready_more(
+        "interaction.thermal",
+        "Thermal Coupling",
+        Interactions,
+        "Constraints",
+        "Transfer heat between two opposing planar surfaces with constant conductance per area",
+        &["interaction.thermal.edit","interaction.thermal.delete"],
+    ),
+    ready_more(
         "model.coupling.create",
         "Coupling",
         Interactions,

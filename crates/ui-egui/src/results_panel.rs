@@ -1513,11 +1513,35 @@ fn heat_flows(ui: &mut egui::Ui, flows: &Value, units: &fieldcraft_model::Displa
     let row = |ui: &mut egui::Ui, name: &str, v: Option<f64>| {
         kit::row(ui, name, |ui| kit::text(ui, &v.map_or("—".into(), number), kit::Text::Cell));
     };
-    for l in flows["loads"].as_array().into_iter().flatten() {
+    let last = &flows["last_increment"];
+    let loads = flows["loads"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if last.is_object() && !loads.is_empty() {
+        kit::text(ui, "Loads at final time", kit::Text::Cell);
+    }
+    for l in loads {
         row(ui, &format!("{} ({})", l["name"].as_str().unwrap_or("?"), l["type"].as_str().unwrap_or("").replace('_', " ")), l["heat"].as_f64());
     }
-    row(ui, "Prescribed temperatures", flows["reactions"].as_f64());
+    if last.is_object() {
+        kit::text(ui, "Last increment · weighted powers", kit::Text::Heading("fc_heat_increment"));
+        row(ui, "Applied", last["supplied"].as_f64());
+        row(ui, "Storage rate", last["stored"].as_f64());
+        row(ui, &titled("Stored ΔE", unit_of(Quantity::Energy, units).as_deref()), last["energy"].as_f64());
+    }
+    row(ui, "Reactions", flows["reactions"].as_f64());
     row(ui, "Imbalance", flows["imbalance"].as_f64());
+    if let Some(transfers) = flows["transfers"].as_array() {
+        kit::text(ui, &titled("Internal transfer A → B", unit_of(Quantity::Power, units).as_deref()), kit::Text::Heading("fc_heat_transfers"));
+        for transfer in transfers {
+            let label = format!(
+                "{} · {} → {}",
+                transfer["name"].as_str().unwrap_or("?"),
+                transfer["surface_a"].as_str().unwrap_or("?"),
+                transfer["surface_b"].as_str().unwrap_or("?")
+            );
+            row(ui, &label, transfer["power_a_to_b"].as_f64());
+            row(ui, &titled("Overlap area", unit_of(Quantity::Area, units).as_deref()), transfer["area"].as_f64());
+        }
+    }
 }
 
 /// Directional open-face transport from the displayed fluid frame.

@@ -72,6 +72,8 @@ pub enum Def {
     Contact,
     /// A tie between two surfaces (`interaction.tie`).
     Tie,
+    /// Two independent thermal surfaces with a finite interface resistance.
+    ThermalCoupling,
     /// Two bodies held to each other where faces touch (`interaction.bond`).
     Bond,
     FluidDomain,
@@ -108,7 +110,7 @@ pub enum Def {
 }
 
 impl Def {
-    pub const ALL: [Def; 27] = [
+    pub const ALL: [Def; 28] = [
         Def::Set,
         Def::Material,
         Def::Section,
@@ -119,6 +121,7 @@ impl Def {
         Def::Coupling,
         Def::Contact,
         Def::Tie,
+        Def::ThermalCoupling,
         Def::Bond,
         Def::FluidDomain,
         Def::FluidRegion,
@@ -152,6 +155,7 @@ impl Def {
             Def::Coupling => "coupling",
             Def::Contact => "contact",
             Def::Tie => "tie",
+            Def::ThermalCoupling => "thermal_coupling",
             Def::Bond => "bond",
             Def::FluidDomain => "fluid_domain",
             Def::FluidRegion => return None,
@@ -183,7 +187,8 @@ impl Def {
             Def::Contact => Definition::Contact,
             Def::Tie => Definition::Tie,
             Def::Step => Definition::Step,
-            Def::Bond
+            Def::ThermalCoupling
+            | Def::Bond
             | Def::Set
             | Def::Material
             | Def::Section
@@ -219,6 +224,7 @@ impl Def {
             Def::Coupling => Collection::Coupling,
             Def::Contact => Collection::Contact,
             Def::Tie => Collection::Tie,
+            Def::ThermalCoupling => Collection::ThermalCoupling,
             Def::Bond => Collection::Bond,
             Def::FluidDomain => Collection::FluidDomain,
             Def::FluidRegion => Collection::FluidRegion,
@@ -253,6 +259,7 @@ impl Def {
             Def::Coupling => "coupling",
             Def::Contact => "contact",
             Def::Tie => "tie",
+            Def::ThermalCoupling => "thermal_coupling",
             Def::Bond => "bond",
             Def::FluidDomain => "fluid_domain",
             Def::FluidRegion => "fluid_region",
@@ -285,6 +292,7 @@ impl Def {
             Def::Coupling => "Coupling",
             Def::Contact => "Contact",
             Def::Tie => "Tie",
+            Def::ThermalCoupling => "Thermal coupling",
             Def::Bond => "Bond",
             Def::FluidDomain => "Fluid Domain",
             Def::FluidRegion => "Fluid Region",
@@ -318,6 +326,7 @@ impl Def {
             Def::Coupling => "model.coupling.create",
             Def::Contact => "interaction.contact.pair",
             Def::Tie => "interaction.tie",
+            Def::ThermalCoupling => "interaction.thermal",
             Def::Bond => "interaction.bond",
             Def::FluidDomain => "model.fluid_domain.create",
             // The region commands are listed under the fluid domain entry (no icon of their own).
@@ -364,6 +373,8 @@ impl Def {
             (Def::Contact, "create") => "interaction.contact.pair".into(),
             (Def::Contact, _) => format!("interaction.contact.{verb}"),
             (Def::Tie, "create") => "interaction.tie".into(),
+            (Def::ThermalCoupling, "create") => "interaction.thermal".into(),
+            (Def::ThermalCoupling, _) => format!("interaction.thermal.{verb}"),
             (Def::Bond, "create") => "interaction.bond".into(),
             (Def::Tie, _) => format!("interaction.tie.{verb}"),
             (Def::Bond, _) => format!("interaction.bond.{verb}"),
@@ -455,6 +466,7 @@ impl Def {
             | Def::Coupling
             | Def::Contact
             | Def::Tie
+            | Def::ThermalCoupling
             | Def::Bond
             | Def::Partition
             | Def::Mass
@@ -485,6 +497,7 @@ impl Def {
             Def::Coupling => m.couplings().len(),
             Def::Contact => m.contacts().len(),
             Def::Tie => m.ties().len(),
+            Def::ThermalCoupling => m.thermal_couplings().len(),
             Def::Bond => m.bonds().len(),
             Def::FluidDomain => m.fluid_domains().len(),
             Def::FluidRegion => m.fluid_regions().len(),
@@ -518,6 +531,7 @@ impl Def {
             Def::Coupling => m.couplings().contains_key(name),
             Def::Contact => m.contacts().contains_key(name),
             Def::Tie => m.tie(name).is_some(),
+            Def::ThermalCoupling => m.thermal_coupling(name).is_some(),
             Def::Bond => m.bond(name).is_some(),
             Def::FluidDomain => m.fluid_domain(name).is_some(),
             Def::FluidRegion => m.fluid_region(name).is_some(),
@@ -551,6 +565,7 @@ impl Def {
             Def::Coupling => m.couplings().keys().cloned().collect(),
             Def::Contact => m.contacts().keys().cloned().collect(),
             Def::Tie => m.ties().keys().cloned().collect(),
+            Def::ThermalCoupling => m.thermal_couplings().keys().cloned().collect(),
             Def::Bond => m.bonds().keys().cloned().collect(),
             Def::FluidDomain => m.fluid_domains().keys().cloned().collect(),
             Def::FluidRegion => m.fluid_regions().keys().cloned().collect(),
@@ -597,6 +612,7 @@ pub fn definition_exists(m: &Model, kind: Def, name: &str) -> bool {
         Def::Coupling => m.couplings().contains_key(name),
         Def::Contact => m.contacts().contains_key(name),
         Def::Tie => m.tie(name).is_some(),
+        Def::ThermalCoupling => m.thermal_coupling(name).is_some(),
         Def::Bond => m.bond(name).is_some(),
         Def::FluidDomain => m.fluid_domain(name).is_some(),
         Def::FluidRegion => m.fluid_region(name).is_some(),
@@ -649,6 +665,7 @@ pub fn definition(m: &Model, kind: Def, name: &str) -> Option<Value> {
         Def::Coupling => serde_json::to_value(m.couplings().get(name)?),
         Def::Contact => serde_json::to_value(m.contacts().get(name)?),
         Def::Tie => serde_json::to_value(m.tie(name)?),
+        Def::ThermalCoupling => serde_json::to_value(m.thermal_coupling(name)?),
         Def::Bond => serde_json::to_value(m.bond(name)?),
         Def::FluidDomain => serde_json::to_value(m.fluid_domain(name)?),
         Def::FluidRegion => serde_json::to_value(m.fluid_region(name)?),
@@ -1240,7 +1257,7 @@ const GROUPS: [(&str, &str, &[Def]); 7] = [
     (
         "interactions",
         "Interactions",
-        &[Def::ReferencePoint, Def::Coupling, Def::Contact, Def::Tie, Def::Bond, Def::Spring, Def::Connector, Def::Mass],
+        &[Def::ReferencePoint, Def::Coupling, Def::Contact, Def::Tie, Def::ThermalCoupling, Def::Bond, Def::Spring, Def::Connector, Def::Mass],
     ),
     ("fluids", "Fluid Domains", &[Def::FluidDomain, Def::FluidRegion]),
 ];
@@ -2132,6 +2149,30 @@ pub(crate) mod tests {
         assert_eq!(Def::Tie.names(&app.session.model), ["glue"]);
         assert_eq!(Def::Tie.edit(&app.session.model, "glue", app.session.units()).map(|(c, _)| c).as_deref(), Some("interaction.tie.edit"));
         assert!(crate::describe::rows(&app.session.model, Def::Tie, "glue", app.session.units()).is_some_and(|r| !r.is_empty()));
+    }
+
+    #[test]
+    fn thermal_couplings_read_back_in_display_units() {
+        let mut app = ModelApp::new(Session::default());
+        app.run_script(&fieldcraft_engine::sample::cantilever_mesh()).unwrap();
+        let sets = Def::Set.names(&app.session.model);
+        app.run("interaction.thermal", json!({"name":"Gap","surface_a":sets[0],"surface_b":sets[1],"conductance":4,"max_gap":0.1})).unwrap();
+        let m = &app.session.model;
+        let d = Def::ThermalCoupling;
+        assert_eq!(d.names(m), ["Gap"]);
+        let (command, params) = d.edit(m, "Gap", app.session.units()).unwrap();
+        assert_eq!(command, "interaction.thermal.edit");
+        assert_eq!(params["surface_a"], sets[0]);
+        assert_eq!(params["surface_b"], sets[1]);
+        assert!((params["conductance"].as_f64().unwrap() - 4.).abs() < 1e-10);
+        assert!((params["max_gap"].as_f64().unwrap() - 0.1).abs() < 1e-10);
+        assert!(crate::describe::rows(m, d, "Gap", app.session.units()).is_some_and(|r| !r.is_empty()));
+        if let Ok(path) = std::env::var("FIELDCRAFT_THERMAL_CAPTURE") {
+            app.open_form(&command, params);
+            let size = crate::capture::CaptureSize { width: 1280.0, height: 800.0, scale: 1.0 };
+            let reply = crate::control::capture_to(&mut app, size, Some(&path));
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
     }
 
     #[test]

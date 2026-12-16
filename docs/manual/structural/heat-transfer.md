@@ -198,6 +198,34 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
 
 ![Coupled temperature–displacement step](../../media/manual/structural-heat-transfer-2.svg)
 
+## Constant conductance between surfaces
+
+Open **Interactions → Constraints → Thermal Coupling**. Choose two face sets on
+separately meshed solids, enter a positive conductance per area and set the maximum
+normal gap. The browser lists the coupling under Interactions for editing, renaming
+and removal. This example uses the metre–kilogram–second system.
+
+```json
+{"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","conductance":4,"max_gap":0.01}}
+```
+
+The coupling applies to every heat solve, including the thermal part of a coupled
+step. Use `interaction.thermal.edit` with the full definition to change it or
+`interaction.thermal.delete` with its name to remove it. The two sides retain
+independent temperatures. At each point, power per area from A to B equals
+h (T_A − T_B). A 1 m² interface held at 573.15 K and 323.15 K with h = 4 W/(m² K)
+transfers 1 000 W. A loses 1 000 W and B gains 1 000 W. The gap limits pairing
+and does not rescale h. Its default of zero is for coincident faces with distinct nodes.
+
+Each side must be planar, with consistently oriented linear triangles or
+quadrilaterals. Their outward normals must oppose each other and their projections
+must coincide fully. Different mesh densities are allowed. The solver rejects
+overlapping faces on one side, reused faces, faces already in a tie and shared nodes.
+It integrates both shape functions on each overlap and adds ∫ h bᵀ b dA to K,
+where b = [N_A, −N_B]. This symmetric term vanishes for equal temperatures.
+At steady state at least one thermal boundary must anchor each connected group.
+Deck export refuses steps that require this coupling.
+
 ## Algorithm
 
 `solve.heat`:
@@ -212,7 +240,7 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
    temperatures (a node held at two values is refused, naming both), the nested dissection order,
    the reduction checked against the factor budget. Every temperature prescribed: "every
    temperature is prescribed; there is nothing to solve".
-4. **Assemble** K (with films), C for a transient step (an element without density and specific
+4. **Assemble** K (with films and thermal couplings), C for a transient step (an element without density and specific
    heat is refused, naming it), f; in element label order.
 5. **Factor** the reduced K (steady) or C + θΔt K (transient) by Cholesky. A singular one is
    reported as "the temperature is undetermined at node N: no temperature boundary condition,
@@ -226,7 +254,7 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
    every k-th increment, the last always kept. A non-finite temperature is refused as
    ill-conditioned.
 7. **Recover.** Heat flux at the integration points and averaged at the nodes, at the end of the
-   step; reactions; the heat each load carries in; for a steady step, a warning when the heat
+   step, reactions and the heat each load carries in. The solver warns when the heat
    supplied and removed differ by more than 10⁻⁶ of the gross heat flows.
 
 A coupled step runs steps 2–6 (steady) inside `solve.static` and then the
@@ -243,8 +271,22 @@ A coupled step runs steps 2–6 (steady) inside `solve.static` and then the
 | `min_temperature`, `max_temperature` | `{node, value}` at the end of the step |
 | `heat_supplied` | fluxes, sources, convection and radiation at the end temperatures (Σ f − K T − r) |
 | `heat_removed` | the total reaction heat flow; in a steady state it cancels `heat_supplied` |
-| `heat_flows` | `loads` (per heat load: `name`, `type`, `heat` into the body, negative out), `reactions`, `imbalance` |
+| `heat_flows` | Final `loads` (positive into the body), `reactions`, `imbalance`, optional `transfers` and `last_increment` |
 | `warnings` | |
+
+The results panel lists internal transfers separately. Each `transfers` entry gives the
+coupling name, both surface names, the overlap area and signed `power_a_to_b` at
+the end of the step. Internal transfers contribute zero net external power.
+
+In transient heat, `last_increment` gives the duration, θ, weighted external power
+`supplied`, storage rate `stored` and the energy change `energy` over **that increment**.
+The storage rate is the sum of C (T_end − T_start) / Δt, using the capacity from
+the converged system. It is a discrete balance, including when specific heat varies.
+Loads at the end of the step remain instantaneous. The balance uses the same
+weights as the solve, θ at the end and 1 − θ at the beginning. Its residual
+is `supplied + reactions − stored`. At steady state storage is zero.
+Older transient results without storage data show an unavailable imbalance
+until the step is solved again.
 
 The stored result has per frame the nodal temperatures and times, and at the end the nodal and
 integration-point heat flux and the nodal reactions. `solve.probe` gives `temperature`,
@@ -352,8 +394,9 @@ clamps the legend at 100 MPa (deformation scale 173).
 - Radiation goes to the surroundings only: faces do not exchange radiation with each other (no
   view factors, no enclosures), surfaces are gray and the emissivity is constant.
 - Properties are constant in temperature unless the material has `temperature_dependent` tables
-  (conductivity tables are isotropic); no contact conductance (ties are
-  perfect conductors); conductivity along the global axes only.
+  (conductivity tables are isotropic). Ties are perfect conductors. Thermal couplings
+  have constant conductance independent of contact pressure and motion. Conductivity
+  follows the global axes only.
 - Transient steps use fixed, equal increments (at most 100 000).
 - Ties in heat transfer take linear and quadratic solid faces (tet4, tet10, wedge6, hex8, hex20,
   including mixed pairs).
@@ -373,6 +416,11 @@ clamps the legend at 100 MPa (deformation scale 173).
 | `crates/fem/src/element.rs`, `plane.rs`, `truss.rs`, `hybrid.rs` | `thermal_load`, `stresses_with` |
 | `crates/model/src/steps.rs` | `Transient` and its validation, `MAX_HEAT_INCREMENTS` |
 | `crates/engine/src/results.rs` | `heat_flows` |
+
+Verification of conductance and non-matching meshes is in
+`crates/solver/tests/thermal_coupling.rs`. For two 0.1 m slabs of unit area and
+unit conductivity, the thermal resistance is 0.1 + 1/4 + 0.1 K/W. A 250 K
+difference between the **outer** faces gives 555.556 W through each slab.
 
 ## References
 

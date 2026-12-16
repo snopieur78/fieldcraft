@@ -236,6 +236,57 @@ pub const DELETE: CommandSpec = CommandSpec {
     },
 };
 
+/// A finite thermal conductance between independent temperature fields.
+fn thermal(p: &Value) -> Result<fieldcraft_model::ThermalCoupling> {
+    Ok(fieldcraft_model::ThermalCoupling {
+        surface_a: text(p, "surface_a")?.into(),
+        surface_b: text(p, "surface_b")?.into(),
+        conductance: super::req(p, "conductance")?,
+        max_gap: opt(p, "max_gap")?.unwrap_or_default(),
+    })
+}
+
+pub const THERMAL: CommandSpec = CommandSpec {
+    id: "interaction.thermal",
+    label: "Thermal Coupling",
+    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","conductance":4,"max_gap"?:0} — exchange heat across fully overlapping, opposed planar face sets on separate nodes (linear triangles or quads). Positive conductance per area, maximum normal gap in length units. All heat solves report signed power from A to B."#,
+    form: Some(super::forms::THERMAL_CREATE),
+    kind: CommandKind::Model,
+    requires: &[Requirement::Set],
+    run: |s, p| {
+        let n = name(p)?;
+        s.model.add_thermal_coupling(n, thermal(p)?)?;
+        Ok(json!({"name":n}))
+    },
+};
+
+pub const THERMAL_EDIT: CommandSpec = CommandSpec {
+    id: "interaction.thermal.edit",
+    label: "Edit Thermal Coupling",
+    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","conductance":4,"max_gap"?:0} — replace a thermal coupling"#,
+    form: Some(super::forms::THERMAL_EDIT),
+    kind: CommandKind::Model,
+    requires: &[Requirement::ThermalCoupling],
+    run: |s, p| {
+        let n = name(p)?;
+        s.model.replace_thermal_coupling(n, thermal(p)?)?;
+        Ok(json!({"name":n}))
+    },
+};
+
+pub const THERMAL_DELETE: CommandSpec = CommandSpec {
+    id: "interaction.thermal.delete",
+    label: "Delete Thermal Coupling",
+    params: r#"{"name":"Gap"}"#,
+    form: Some(super::forms::THERMAL_DELETE),
+    kind: CommandKind::Model,
+    requires: &[Requirement::ThermalCoupling],
+    run: |s, p| {
+        s.model.remove_thermal_coupling(name(p)?)?;
+        Ok(Value::Null)
+    },
+};
+
 /// A tie from the parameters.
 fn tie(p: &Value) -> Result<Tie> {
     Ok(Tie {
