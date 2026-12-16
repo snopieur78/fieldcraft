@@ -15,8 +15,8 @@
  {"command":"model.section.create","params":{"name":"Upper","set":"Upper","material":"Upper","kind":{"type":"solid"}}},
  {"command":"model.boundary_condition.create","params":{"name":"Upper","type":"temperature","target":{"set":"UpperEnd"},"value":345.9919187954391}},
  {"command":"model.conductivity_table.create","params":{"name":"Layer","points":[[300,0.02],[500,0.06]]}},
- {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"LowerGap","surface_b":"UpperGap","thickness":0.01,"max_gap":0.01,"conductivity_table":"Layer"}},
- {"command":"interaction.thermal.radiative","params":{"name":"Radiation","surface_a":"LowerGap","surface_b":"UpperGap","max_gap":0.01,"emissivity_a":0.8,"emissivity_b":0.6}},
+ {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"LowerGap","surface_b":"UpperGap","law":"layer","thickness_mode":"geometry","conductivity_mode":"table","conductivity_table":"Layer"}},
+ {"command":"interaction.thermal.radiative","params":{"name":"Radiation","surface_a":"LowerGap","surface_b":"UpperGap","emissivity_a":0.8,"emissivity_b":0.6}},
  {"command":"model.step.create","params":{"name":"Heat","procedure":{"type":"heat_transfer"},"boundary_conditions":["Lower","Upper"],"loads":[]}},
  {"command":"solve.heat","params":{"step":"Heat"},"id":"heat"}
 ]

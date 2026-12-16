@@ -202,12 +202,17 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
 
 Open **Interactions → Constraints → Conductive Thermal Coupling** or
 **Radiative Thermal Coupling**. Choose two face sets on
-separately meshed solids. Set **Maximum gap** to cover the separation along the
-normal. The browser lists the coupling under Interactions for editing, renaming
-and removal. This example uses a fixed conductance in the metre–kilogram–second system.
+separately meshed solids. Select the coupling under **Interactions** to
+highlight both sets. The highlight follows the selected faces while editing.
+**Geometric gap** shows the measured normal distance between their planes in
+display units. The distance is read-only. Only a layer using **From geometry**
+uses it for the heat transfer coefficient.
+
+For a fixed conductance, choose **Direct** under **Conductance law**. Here is
+an example in the metre–kilogram–second system.
 
 ```json
-{"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","conductance":4,"max_gap":0.01}}
+{"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","law":"direct","conductance":4}}
 ```
 
 The coupling applies to every heat solve, including the thermal part of a coupled
@@ -216,8 +221,9 @@ step. Use `interaction.thermal.edit` with the full definition to change it or
 `interaction.thermal.radiative.edit` and `interaction.thermal.radiative.delete`. The two sides retain
 independent temperatures. At each point, power per area from A to B equals
 h (T_A − T_B). A 1 m² interface held at 573.15 K and 323.15 K with h = 4 W/(m² K)
-transfers 1 000 W. A loses 1 000 W and B gains 1 000 W. The gap limits pairing
-and does not rescale h. Its default of zero is for coincident faces with distinct nodes.
+transfers 1 000 W. A loses 1 000 W and B gains 1 000 W. Older scripts can still supply
+`max_gap`. This parameter no longer limits separation. Check the highlighted
+pair when revisiting a model that relied on that limit.
 
 Each side must be planar, with consistently oriented linear triangles or
 quadrilaterals. Their outward normals must oppose each other and their projections
@@ -230,10 +236,21 @@ Deck export refuses steps that require this coupling.
 
 ### Conducting layers and shared conductivity tables
 
-For a massless layer, clear **Direct conductance**, enter **Layer thickness**
-and choose either a constant λ or a **λ(T) table**. The physical thickness e
-in λ/e is independent of the maximum gap. For instance, a thin film can
-represent a resistance between coincident but independently meshed faces.
+For a massless layer, choose **λ/e** under **Conductance law**.
+
+- **Thickness mode → From geometry** uses the current mesh at each solve.
+  This default requires a positive distance.
+- **Thickness mode → User defined** enables **Layer thickness**. The entered
+  thickness remains fixed when the geometry changes. Coincident surfaces with
+  distinct nodes can use this mode or a direct conductance.
+- **Conductivity → Constant** enables **Constant λ** and displays the resulting
+  **Calculated conductance**. With λ = 0.04 W/(m·K) and a 2 mm gap, the automatic
+  value is 20 W/(m²·K). A user-defined thickness of 20 mm gives 2 W/(m²·K).
+- **Conductivity → Variable** enables **λ(T) table**. The coefficient depends
+  on the local mean temperature and is evaluated during the solve.
+
+Only the visible physical inputs are submitted. Existing layers with an
+explicit thickness reopen in **User defined** mode.
 
 Use **Interactions → Constraints → Conductivity Table** to enter 2–256
 [temperature, conductivity] rows in display units. Temperatures must strictly
@@ -269,13 +286,13 @@ An ambient radiation load on the same faces adds a separate heat sink.
 
 ```json
 [
-  {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","max_gap":0.01,"thickness":0.01,"conductivity_table":"Gas"}},
-  {"command":"interaction.thermal.radiative","params":{"name":"Infrared","surface_a":"HotFace","surface_b":"ColdFace","max_gap":0.01,"emissivity_a":0.8,"emissivity_b":0.6}}
+  {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","law":"layer","thickness_mode":"geometry","conductivity_mode":"table","conductivity_table":"Gas"}},
+  {"command":"interaction.thermal.radiative","params":{"name":"Infrared","surface_a":"HotFace","surface_b":"ColdFace","emissivity_a":0.8,"emissivity_b":0.6}}
 ]
 ```
 
-Each pair accepts one object per mechanism. Both maximum gap limits must
-cover the separation. The order of the sets may be reversed. The common
+Each pair accepts one object per mechanism. The editor displays the
+**Effective emissivity** for the selected pair of emissivities. The order of the sets may be reversed. The common
 result uses the conductive object's A → B orientation and reports both
 names, the component powers and the total over a single overlap. Reusing
 faces in other pairs, aliases or ties is rejected.

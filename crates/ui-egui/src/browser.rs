@@ -448,6 +448,7 @@ impl Def {
         };
         // The model is in SI, the form in the display units: an edit that changes nothing must
         // give back the same values.
+        let params = crate::thermal_form::prepare(&command, params);
         let shown = fieldcraft_engine::units::shown_params(&command, &params, units).ok()?;
         Some((command, shown))
     }
@@ -2253,7 +2254,8 @@ pub(crate) mod tests {
         assert_eq!(params["surface_a"], sets[0]);
         assert_eq!(params["surface_b"], sets[1]);
         assert!((params["conductance"].as_f64().unwrap() - 4.).abs() < 1e-10);
-        assert!((params["max_gap"].as_f64().unwrap() - 0.1).abs() < 1e-10);
+        assert!(params.get("max_gap").is_none());
+        assert_eq!(params["law"], "direct");
         assert!(crate::describe::rows(m, d, "Gap", app.session.units()).is_some_and(|r| !r.is_empty()));
         if let Ok(path) = std::env::var("FIELDCRAFT_THERMAL_CAPTURE") {
             app.open_form(&command, params);

@@ -2136,19 +2136,28 @@ const SIDE_A: Field = reference("surface_a", "Surface A", C::Set).help("Face set
 const SIDE_B: Field =
     reference("surface_b", "Surface B", C::Set).help("Opposing face set. Both planes must be fully covered, with separate nodes.").req();
 const CONDUCTANCE: Field =
-    above_zero("conductance", "Direct conductance", D::FilmCoefficient).help("Use a fixed conductance per area, or leave empty to use a layer.");
-const GAP_THICKNESS: Field = above_zero("thickness", "Layer thickness", D::Length)
-    .help("Physical thickness e for λ/e. Supply either conductivity or a table. Independent of the maximum gap.");
-const GAP_K: Field = above_zero("conductivity", "Constant λ", D::Conductivity).help("Layer conductivity. Leave empty when using a table.");
+    above_zero("conductance", "Direct conductance", D::FilmCoefficient).help("Fixed conductance per unit area, independent of the distance.");
+const GAP_THICKNESS: Field =
+    above_zero("thickness", "Layer thickness", D::Length).help("Thickness e used in λ/e. It may differ from the geometric gap.");
+const GAP_K: Field = above_zero("conductivity", "Constant λ", D::Conductivity).help("Temperature-independent layer conductivity.");
 const GAP_TABLE: Field = reference("conductivity_table", "λ(T) table", C::ConductivityTable)
     .help("Shared conductivity at the local mean temperature. Create a Conductivity Table under Interactions.");
 const EPS_A: Field = above("emissivity_a", "Emissivity A", D::None, 0., 1.)
     .help("Emissivity of surface A for parallel diffuse gray surfaces with unit view factor.")
     .req();
 const EPS_B: Field = above("emissivity_b", "Emissivity B", D::None, 0., 1.).help("Emissivity of surface B, above zero and at most one.").req();
-const GAP: Field = num("max_gap", "Maximum gap", D::Length).help("Largest permitted normal separation. Use zero for coincident faces.").def("0");
-const fn gap_fields(name: Field) -> [Field; 8] {
-    [name, SIDE_A, SIDE_B, GAP, CONDUCTANCE, GAP_THICKNESS, GAP_K, GAP_TABLE]
+const GAP: Field = num("max_gap", "Legacy gap limit", D::Length).help("For old scripts only. No longer limits separation.");
+const LAW: Field = choice("law", "Conductance law", &[("direct", "Direct"), ("layer", "λ/e")])
+    .def("\"direct\"")
+    .help("Specify the conductance directly or derive it from layer conductivity and thickness.");
+const THICKNESS_MODE: Field = choice("thickness_mode", "Thickness mode", &[("geometry", "From geometry"), ("manual", "User defined")])
+    .def("\"geometry\"")
+    .help("Measure the gap at each solve or specify an independent thickness.");
+const K_MODE: Field = choice("conductivity_mode", "Conductivity", &[("constant", "Constant"), ("table", "Variable")])
+    .def("\"constant\"")
+    .help("Use a fixed conductivity or a shared temperature-dependent table.");
+const fn gap_fields(name: Field) -> [Field; 11] {
+    [name, SIDE_A, SIDE_B, GAP, LAW, CONDUCTANCE, THICKNESS_MODE, GAP_THICKNESS, K_MODE, GAP_K, GAP_TABLE]
 }
 pub const THERMAL_CREATE: &[Field] = &gap_fields(NAME);
 pub const THERMAL_EDIT: &[Field] =

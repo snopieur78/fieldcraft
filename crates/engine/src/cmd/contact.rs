@@ -236,8 +236,24 @@ pub const DELETE: CommandSpec = CommandSpec {
     },
 };
 
-// The original command ID remains valid for constant-conductance models.
-fn thermal(p: &Value, radiative: bool) -> Result<fieldcraft_model::ThermalCoupling> {
+impl Session {
+    /// Normal distance in metres, using the same mesh checks as the heat solver.
+    pub fn thermal_gap(&self, a: &str, b: &str) -> std::result::Result<f64, String> {
+        fieldcraft_solver::heat::geometric_gap(&self.model, a, b).map_err(|e| e.to_string())
+    }
+}
+
+fn thermal(s: &Session, p: &Value, radiative: bool) -> Result<fieldcraft_model::ThermalCoupling> {
+    // Older commands specify the law implicitly through their physical inputs.
+    let law = opt::<&str>(p, "law")?;
+    let mode = opt::<&str>(p, "thickness_mode")?;
+    let material = opt::<&str>(p, "conductivity_mode")?;
+    let automatic = match mode {
+        Some("geometry") => true,
+        Some("manual") => false,
+        None => law == Some("layer") && p.get("thickness").is_none(),
+        _ => return Err(EngineError::invalid("thickness_mode", "choose geometry or manual")),
+    };
     let c = fieldcraft_model::ThermalCoupling {
         surface_a: text(p, "surface_a")?.into(),
         surface_b: text(p, "surface_b")?.into(),
@@ -245,13 +261,34 @@ fn thermal(p: &Value, radiative: bool) -> Result<fieldcraft_model::ThermalCoupli
         conductivity: opt(p, "conductivity")?,
         conductivity_table: opt(p, "conductivity_table")?,
         thickness: opt(p, "thickness")?,
-        from_geometry: opt::<&str>(p, "thickness_mode")? == Some("geometry"),
+        from_geometry: automatic && law != Some("direct"),
         emissivity_a: if radiative { Some(super::req(p, "emissivity_a")?) } else { opt(p, "emissivity_a")? },
         emissivity_b: if radiative { Some(super::req(p, "emissivity_b")?) } else { opt(p, "emissivity_b")? },
         max_gap: opt(p, "max_gap")?.unwrap_or_default(),
     };
     if !radiative && (c.emissivity_a.is_some() || c.emissivity_b.is_some()) {
         return Err(EngineError::Params("set emissivity_a and emissivity_b on a separate radiative thermal coupling".into()));
+    }
+    match law {
+        // Schema defaults for layer selectors are inactive for direct conductance.
+        Some("direct") if c.conductivity.is_none() && c.conductivity_table.is_none() && c.thickness.is_none() => return Ok(c),
+        Some("layer") if c.conductance.is_none() => {}
+        None => {}
+        _ => return Err(EngineError::invalid("law", "choose direct with conductance or layer with conductivity")),
+    }
+    if let Some(material) = material
+        && !matches!((material, c.conductivity_table.is_some()), ("constant", false) | ("table", true))
+    {
+        return Err(EngineError::invalid("conductivity_mode", "choose constant with conductivity or table with conductivity_table"));
+    }
+    if (radiative || c.conductance.is_some()) && (mode.is_some() || material.is_some()) {
+        return Err(EngineError::invalid("thickness_mode", "only a conductive layer uses thickness and conductivity"));
+    }
+    if automatic {
+        let gap = s.thermal_gap(&c.surface_a, &c.surface_b).map_err(|why| EngineError::invalid("surface_b", why))?;
+        if gap == 0. {
+            return Err(EngineError::invalid("thickness_mode", "coincident faces require a user-defined thickness or direct conductance"));
+        }
     }
     Ok(c)
 }
@@ -268,13 +305,13 @@ fn delete_gap(s: &mut Session, p: &Value, radiative: bool) -> Result<Value> {
 pub const THERMAL: CommandSpec = CommandSpec {
     id: "interaction.thermal",
     label: "Conductive Thermal Coupling",
-    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","max_gap"?:0,"conductance"?:4,"thickness"?:0.01,"conductivity"?:0.03,"conductivity_table"?:"Gas"} — choose direct conductance or thickness with either conductivity or a named table. Opposing, fully overlapping planar faces with separate nodes. Positive power flows from A to B."#,
+    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","law"?:"direct|layer","conductance"?:4,"thickness_mode"?:"geometry|manual","conductivity_mode"?:"constant|table","thickness"?:0.01,"conductivity"?:0.03,"conductivity_table"?:"Gas"} — choose direct conductance or λ/e with a constant or tabulated λ. A layer uses the geometric gap unless a thickness is supplied. Opposing, fully overlapping planar faces with separate nodes. Positive power flows from A to B."#,
     form: Some(super::forms::THERMAL_CREATE),
     kind: CommandKind::Model,
     requires: &[Requirement::Set],
     run: |s, p| {
         let n = name(p)?;
-        s.model.add_thermal_coupling(n, thermal(p, false)?)?;
+        s.model.add_thermal_coupling(n, thermal(s, p, false)?)?;
         Ok(json!({"name":n}))
     },
 };
@@ -282,13 +319,13 @@ pub const THERMAL: CommandSpec = CommandSpec {
 pub const THERMAL_EDIT: CommandSpec = CommandSpec {
     id: "interaction.thermal.edit",
     label: "Edit Conductive Thermal Coupling",
-    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","max_gap"?:0,"conductance"?:4,"thickness"?:0.01,"conductivity"?:0.03,"conductivity_table"?:"Gas"} — choose direct conductance or thickness with either conductivity or a named table. Opposing, fully overlapping planar faces with separate nodes. Positive power flows from A to B."#,
+    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","law"?:"direct|layer","conductance"?:4,"thickness_mode"?:"geometry|manual","conductivity_mode"?:"constant|table","thickness"?:0.01,"conductivity"?:0.03,"conductivity_table"?:"Gas"} — choose direct conductance or λ/e with a constant or tabulated λ. A layer uses the geometric gap unless a thickness is supplied. Opposing, fully overlapping planar faces with separate nodes. Positive power flows from A to B."#,
     form: Some(super::forms::THERMAL_EDIT),
     kind: CommandKind::Model,
     requires: &[Requirement::ThermalCoupling],
     run: |s, p| {
         let n = name(p)?;
-        s.model.replace_thermal_coupling(n, thermal(p, false)?)?;
+        s.model.replace_thermal_coupling(n, thermal(s, p, false)?)?;
         Ok(json!({"name":n}))
     },
 };
@@ -306,13 +343,13 @@ pub const THERMAL_DELETE: CommandSpec = CommandSpec {
 pub const RADIATIVE: CommandSpec = CommandSpec {
     id: "interaction.thermal.radiative",
     label: "Radiative Thermal Coupling",
-    params: r#"{"name":"Radiation","surface_a":"hot","surface_b":"cold","max_gap"?:0,"emissivity_a":0.8,"emissivity_b":0.6} — unit view factor, parallel diffuse gray surfaces. Each emissivity is positive and at most one. A conductive object may use the same pair."#,
+    params: r#"{"name":"Radiation","surface_a":"hot","surface_b":"cold","emissivity_a":0.8,"emissivity_b":0.6} — unit view factor, parallel diffuse gray surfaces. Each emissivity is positive and at most one. A conductive object may use the same pair."#,
     form: Some(super::forms::RADIATIVE_CREATE),
     kind: CommandKind::Model,
     requires: &[Requirement::Set],
     run: |s, p| {
         let n = name(p)?;
-        s.model.add_thermal_coupling(n, thermal(p, true)?)?;
+        s.model.add_thermal_coupling(n, thermal(s, p, true)?)?;
         Ok(json!({"name":n}))
     },
 };
@@ -320,13 +357,13 @@ pub const RADIATIVE: CommandSpec = CommandSpec {
 pub const RADIATIVE_EDIT: CommandSpec = CommandSpec {
     id: "interaction.thermal.radiative.edit",
     label: "Edit Radiative Thermal Coupling",
-    params: r#"{"name":"Radiation","surface_a":"hot","surface_b":"cold","max_gap"?:0,"emissivity_a":0.8,"emissivity_b":0.6} — unit view factor, parallel diffuse gray surfaces. Each emissivity is positive and at most one. A conductive object may use the same pair."#,
+    params: r#"{"name":"Radiation","surface_a":"hot","surface_b":"cold","emissivity_a":0.8,"emissivity_b":0.6} — unit view factor, parallel diffuse gray surfaces. Each emissivity is positive and at most one. A conductive object may use the same pair."#,
     form: Some(super::forms::RADIATIVE_EDIT),
     kind: CommandKind::Model,
     requires: &[Requirement::RadiativeThermalCoupling],
     run: |s, p| {
         let n = name(p)?;
-        s.model.replace_thermal_coupling(n, thermal(p, true)?)?;
+        s.model.replace_thermal_coupling(n, thermal(s, p, true)?)?;
         Ok(json!({"name":n}))
     },
 };

@@ -82,6 +82,7 @@ pub mod start;
 pub mod status_bar;
 pub mod study;
 pub mod theme;
+mod thermal_form;
 pub mod timeline;
 pub mod titlebar;
 pub mod toolbar;
@@ -1331,7 +1332,11 @@ impl ModelApp {
             };
             let field_given = params.get("field").is_some_and(|f| !f.is_null());
             // The schema's defaults are filled in, so the form starts as the command would run.
-            let mut params = spec.form.map_or(params.clone(), |form| fieldcraft_engine::schema::prefill(form, &params));
+            let mut params = if thermal_form::active(spec.id) {
+                thermal_form::prepare(spec.id, params)
+            } else {
+                spec.form.map_or(params.clone(), |form| fieldcraft_engine::schema::prefill(form, &params))
+            };
             // A required reference with one obvious candidate starts picked.
             if let (Some(form), Some(obj)) = (spec.form, params.as_object_mut()) {
                 if spec.id == "mesh.export.vol" && !obj.contains_key("path") {
@@ -2984,7 +2989,7 @@ impl ModelApp {
             }
             return (scene, self.pick.overlay.1.clone());
         }
-        let set = self.selected_set();
+        let sets = self.selected_sets();
         let cut = self.partition_preview();
         let merge = self.merge_preview();
         let relax_key = self.dialog.as_ref().filter(|d| d.command == "mesh.node.relax").map(|d| d.text.clone());
@@ -2993,7 +2998,7 @@ impl ModelApp {
         let mid_key = self.dialog.as_ref().filter(|d| d.command == midsurface_form::COMMAND).map(|d| d.text.clone());
         // Over result contours the selection is an outline, as the hover is (#207).
         let fill = self.plot.1.is_none();
-        let selected = hash(&|h| (scene, self.pick.generation, &set, &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h));
+        let selected = hash(&|h| (scene, self.pick.generation, &sets, &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h));
         let key = hash(&|h| (selected, self.pick.hover_generation).hash(h));
         if self.pick.overlay.0 == Some(key) {
             return (key, self.pick.overlay.1.clone());
@@ -3008,8 +3013,11 @@ impl ModelApp {
             if !fill {
                 s.tris.clear();
             }
-            // The set selected in the browser: its members in the highlight of selected symbols.
-            if let Some(items) = set.as_ref().and_then(|name| self.set_items(name)) {
+            // Both sides of a thermal coupling use the same highlight as a selected set.
+            for name in &sets {
+                let Some(items) = self.set_items(name) else {
+                    continue;
+                };
                 let highlight = t.glyph_colors().highlight;
                 let m = self.with_picker(|p| p.items_overlay(&items, highlight));
                 s.tris.extend(m.tris);
@@ -3215,11 +3223,18 @@ impl ModelApp {
         self.selected_seed = Some(edge);
     }
 
-    /// The set selected in the browser, if a set is.
-    fn selected_set(&self) -> Option<String> {
+    /// Preview the draft pair while the editor is open, including unsaved changes.
+    fn selected_sets(&self) -> Vec<String> {
+        if let Some(d) = self.dialog.as_ref().filter(|d| thermal_form::active(d.command)) {
+            let params = serde_json::from_str::<Value>(&d.text).unwrap_or(Value::Null);
+            return ["surface_a", "surface_b"].into_iter().filter_map(|k| params.get(k)?.as_str().map(str::to_owned)).collect();
+        }
         match &self.selected {
-            Some((browser::Def::Set, name)) => Some(name.clone()),
-            _ => None,
+            Some((browser::Def::Set, name)) => vec![name.clone()],
+            Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling, name)) => {
+                self.session.model.thermal_coupling(name).map(|c| vec![c.surface_a.clone(), c.surface_b.clone()]).unwrap_or_default()
+            }
+            _ => Vec::new(),
         }
     }
 

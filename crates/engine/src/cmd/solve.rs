@@ -4460,6 +4460,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn thermal_coupling_coincident_faces_need_a_manual_layer_or_direct_law() {
+        let mut s = Session::default();
+        pressed_blocks(&mut s);
+        assert_eq!(s.thermal_gap("lower_top", "upper_bottom"), Ok(0.));
+        let mut p = json!({"name":"Thin","surface_a":"lower_top","surface_b":"upper_bottom","law":"layer","conductivity":0.04});
+        let err = s.execute("interaction.thermal", &p).unwrap_err();
+        assert!(err.to_string().contains("coincident"), "{err}");
+        p["thickness_mode"] = json!("manual");
+        p["thickness"] = json!(0.02);
+        s.execute("interaction.thermal", &p).unwrap();
+        p["conductivity_mode"] = json!("table");
+        assert!(s.execute("interaction.thermal.edit", &p).is_err());
+        p["law"] = json!("direct");
+        p["conductance"] = json!(4.);
+        assert!(s.execute("interaction.thermal.edit", &p).is_err());
+        assert!(!s.model.thermal_coupling("Thin").unwrap().from_geometry);
+    }
+
+    #[test]
     fn thermal_coupling_survives_reopen_and_edits_invalidate_results() {
         let mut s = Session::default();
         s.execute("model.units", &json!({"system":"m-kg-s-N-Pa"})).unwrap();
