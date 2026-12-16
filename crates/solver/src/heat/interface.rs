@@ -18,7 +18,7 @@ use fieldcraft_fem::contact::{Grid, bounds};
 use fieldcraft_fem::frame::{Vec3, dot, norm, scale, sub, unit};
 use fieldcraft_fem::mortar::{area_vector, integrate_faces};
 use fieldcraft_fem::{DofLayout, DofSet};
-use fieldcraft_model::{Model, Resolved, STEFAN_BOLTZMANN, TemperatureTable};
+use fieldcraft_model::{Model, Resolved, STEFAN_BOLTZMANN, TemperatureTable, ThermalCoupling};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
@@ -183,17 +183,21 @@ fn tolerance() -> f64 {
 fn surface(model: &Model, resolved: &Resolved, mesh: &HeatMesh, owner: &str, set: &str) -> Result<Vec<Face>> {
     let mut faces = Vec::new();
     for f in tie_faces(model, resolved, mesh, owner, set)? {
-        if !matches!(f.nodes.len(), 3 | 4) {
-            return Err(Error::NotSupported(format!("{owner}: choose linear triangle or quadrilateral faces in `{set}`")));
-        }
         let x: Vec<_> = f.nodes.iter().filter_map(|n| mesh.xyz.get(*n).copied()).collect();
-        let area = area_vector(&x).map_or(0.0, norm);
-        if !(area > 0.0 && area.is_finite()) {
-            return Err(Error::Invalid(format!("{owner}: invalid face in `{set}`")));
-        }
-        faces.push(Face { nodes: f.nodes, x, area, covered: 0.0 });
+        faces.push(face(f.nodes, x, owner, set)?);
     }
     Ok(faces)
+}
+
+fn face(nodes: Vec<usize>, x: Vec<Vec3>, owner: &str, set: &str) -> Result<Face> {
+    if !matches!(nodes.len(), 3 | 4) || nodes.len() != x.len() {
+        return Err(Error::NotSupported(format!("{owner}: choose linear triangle or quadrilateral faces in `{set}`")));
+    }
+    let area = area_vector(&x).map_or(0.0, norm);
+    if !(area > 0.0 && area.is_finite()) {
+        return Err(Error::Invalid(format!("{owner}: invalid face in `{set}`")));
+    }
+    Ok(Face { nodes, x, area, covered: 0.0 })
 }
 
 fn plane(faces: &[Face], owner: &str) -> Result<(Vec3, Vec3)> {
@@ -209,6 +213,46 @@ fn plane(faces: &[Face], owner: &str) -> Result<(Vec3, Vec3)> {
         }
     }
     Ok((origin, normal))
+}
+
+/// Normal distance in metres, available before assigning sections or materials.
+/// The solve additionally integrates the overlap and checks full coverage.
+pub fn geometric_gap(model: &Model, surface_a: &str, surface_b: &str) -> Result<f64> {
+    let owner = "thermal coupling";
+    let read = |set: &str| -> Result<Vec<Face>> {
+        let resolved = model.resolve_set(set).map_err(|e| Error::Invalid(e.to_string()))?;
+        let mut faces = Vec::new();
+        for fc in resolved.faces {
+            fieldcraft_model::progress::check()?;
+            if !model.element(fc.element).is_some_and(|e| e.kind.dimension() == 3) {
+                return Err(Error::Invalid(format!("{owner}: choose solid faces in `{set}`")));
+            }
+            let labels = model.face_nodes(fc).ok_or_else(|| Error::Invalid(format!("{owner}: missing face in `{set}`")))?;
+            let x = labels.iter().filter_map(|l| model.node(*l).map(|n| n.xyz)).collect();
+            faces.push(face(labels.into_iter().map(|l| l as usize).collect(), x, owner, set)?);
+        }
+        Ok(faces)
+    };
+    separation(&read(surface_a)?, &read(surface_b)?, owner).map(|(_, gap, _)| gap)
+}
+
+// Project the vector between plane origins onto the first unit normal.
+// Both the editor and the integrator use the undeformed coordinates.
+fn separation(a: &[Face], b: &[Face], owner: &str) -> Result<(Vec3, f64, f64)> {
+    let (oa, normal) = plane(a, owner)?;
+    let (ob, other) = plane(b, owner)?;
+    let gap = dot(sub(ob, oa), normal);
+    let length = a.iter().chain(b).map(|f| f.area.sqrt()).fold(0.0, f64::max);
+    let eps = tolerance() * length;
+    if !gap.is_finite() || norm(sub(normal, scale(other, -1.0))) > tolerance() || gap < -eps {
+        return Err(Error::Invalid(format!("{owner}: surfaces must face each other")));
+    }
+    let slots: BTreeSet<_> = a.iter().flat_map(|f| f.nodes.iter().copied()).collect();
+    if b.iter().flat_map(|f| &f.nodes).any(|i| slots.contains(i)) {
+        return Err(Error::Invalid(format!("{owner}: surfaces share nodes and need independent temperatures")));
+    }
+    // Discard round-off from projecting two coincident, possibly tilted planes.
+    Ok((normal, if gap <= f64::EPSILON * length { 0. } else { gap }, eps))
 }
 
 fn grid(faces: &[Face]) -> Grid {
@@ -301,7 +345,6 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits:
             continue;
         }
         let radiation = parallel.map_or(c, |(_, r)| r);
-        let max_gap = c.max_gap.min(radiation.max_gap);
         let owner = format!("thermal coupling `{name}`");
         for face in faces(&c.surface_a).chain(faces(&c.surface_b)) {
             if !used.insert(face) {
@@ -310,27 +353,24 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits:
         }
         let mut a = surface(model, resolved, mesh, &owner, &c.surface_a)?;
         let mut b = surface(model, resolved, mesh, &owner, &c.surface_b)?;
-        let (oa, normal) = plane(&a, &owner)?;
-        let (ob, other) = plane(&b, &owner)?;
-        let gap = dot(sub(ob, oa), normal);
-        let length = a.iter().chain(&b).map(|f| f.area.sqrt()).fold(0.0, f64::max);
-        let eps = tolerance() * length;
-        if norm(sub(normal, scale(other, -1.0))) > tolerance() || gap < -eps || gap > max_gap + eps {
-            return Err(Error::Invalid(format!("{owner}: surfaces must face each other within the maximum gap")));
-        }
-        let slots: BTreeSet<_> = a.iter().flat_map(|f| f.nodes.iter().copied()).collect();
-        if b.iter().flat_map(|f| &f.nodes).any(|i| slots.contains(i)) {
-            return Err(Error::Invalid(format!("{owner}: surfaces share nodes and need independent temperatures")));
-        }
+        let (normal, gap, eps) = separation(&a, &b, &owner)?;
+        let thickness = if c.from_geometry {
+            if gap == 0. {
+                return Err(Error::Invalid(format!("{owner}: zero geometric gap. Enter a positive layer thickness or use direct conductance.")));
+            }
+            Some(gap)
+        } else {
+            c.thickness
+        };
         let index = grid(&b);
         unique(&a, &grid(&a), &owner, &mut work)?;
         unique(&b, &index, &owner, &mut work)?;
         let mut candidates = Vec::new();
-        let constant = c.conductance.or_else(|| c.conductivity.zip(c.thickness).map(|(k, e)| k / e)).unwrap_or_default();
+        let constant = c.conductance.or_else(|| c.conductivity.zip(thickness).map(|(k, e)| k / e)).unwrap_or_default();
         let layer = c
             .conductivity_table
             .as_ref()
-            .zip(c.thickness)
+            .zip(thickness)
             .map(|(key, e)| {
                 model
                     .conductivity_tables()
@@ -340,11 +380,9 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits:
                     .ok_or_else(|| Error::Invalid(format!("{owner}: missing conductivity table `{key}`")))
             })
             .transpose()?;
-        // Algebraically 1 / (1/a + 1/b - 1), without reciprocals of tiny emissivities.
-        let es = radiation.emissivity_a.zip(radiation.emissivity_b).map_or(0., |(a, b)| {
-            let (lo, hi) = (a.min(b), a.max(b));
-            STEFAN_BOLTZMANN * (lo / (1. + lo / hi - lo))
-        });
+        let es =
+            radiation.emissivity_a.zip(radiation.emissivity_b).and_then(|(a, b)| ThermalCoupling::effective_emissivity(a, b)).unwrap_or_default()
+                * STEFAN_BOLTZMANN;
         if !constant.is_finite() || c.conductivity.is_some() && constant == 0. || radiation.is_radiative() && es == 0. {
             return Err(Error::Invalid(format!("{owner}: conductance outside numeric range")));
         }

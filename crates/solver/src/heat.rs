@@ -54,6 +54,7 @@
 //! Jaeger, *Conduction of Heat in Solids*, 2nd ed., Oxford 1959, §1.7).
 
 mod interface;
+pub use interface::geometric_gap;
 use std::borrow::Cow;
 
 use fieldcraft_fem::element::{Extrapolation, extrapolation};

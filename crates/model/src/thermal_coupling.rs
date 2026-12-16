@@ -19,6 +19,9 @@ pub struct ThermalCoupling {
     /// Physical layer thickness in m, independent of the search distance.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thickness: Option<f64>,
+    /// Resolve the physical thickness from the mesh at every solve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_geometry: bool,
     /// Layer conductivity in W/(m K), or a table at local mean temperature.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conductivity: Option<f64>,
@@ -29,11 +32,22 @@ pub struct ThermalCoupling {
     pub emissivity_a: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emissivity_b: Option<f64>,
-    /// Maximum separation along the normal in m. Zero for coincident faces.
+    /// Kept for existing files and result signatures. No longer limits separation.
+    #[serde(default)]
     pub max_gap: f64,
 }
 
 impl ThermalCoupling {
+    /// Effective emissivity of parallel diffuse gray surfaces (unit view factor).
+    /// This form of 1/(1/a + 1/b - 1) avoids reciprocals of tiny emissivities.
+    pub fn effective_emissivity(a: f64, b: f64) -> Option<f64> {
+        if !(a > 0. && a <= 1. && b > 0. && b <= 1.) {
+            return None;
+        }
+        let (lo, hi) = (a.min(b), a.max(b));
+        Some(lo / (1. + lo / hi - lo))
+    }
+
     /// Valid definitions have exactly one mechanism. Both emissivities are required together.
     pub fn is_radiative(&self) -> bool {
         self.emissivity_a.is_some()
@@ -124,10 +138,14 @@ impl Model {
         if c.conductivity.is_some() && c.conductivity_table.is_some() {
             return Err(invalid("choose a constant conductivity or a conductivity table"));
         }
-        if c.thickness.is_some() != (c.conductivity.is_some() || c.conductivity_table.is_some()) {
+        if c.from_geometry && c.thickness.is_some() {
+            return Err(invalid("choose geometric or user-defined thickness"));
+        }
+        let layer = c.from_geometry || c.thickness.is_some();
+        if layer != (c.conductivity.is_some() || c.conductivity_table.is_some()) {
             return Err(invalid("a layer needs both thickness and conductivity"));
         }
-        if c.conductance.is_some() && c.thickness.is_some() {
+        if c.conductance.is_some() && layer {
             return Err(invalid("choose direct conductance or a layer"));
         }
         if let Some(table) = &c.conductivity_table {
@@ -138,10 +156,10 @@ impl Model {
         {
             return Err(invalid("radiation needs both surface emissivities in (0, 1]"));
         }
-        if c.conductance.is_none() && c.thickness.is_none() && c.emissivity_a.is_none() {
+        if c.conductance.is_none() && !layer && c.emissivity_a.is_none() {
             return Err(invalid("specify conductance, a conducting layer or two emissivities"));
         }
-        if c.is_radiative() && (c.conductance.is_some() || c.thickness.is_some()) {
+        if c.is_radiative() && (c.conductance.is_some() || layer) {
             return Err(invalid("use separate conductive and radiative thermal couplings on the same pair of surfaces"));
         }
         if !(c.max_gap.is_finite() && c.max_gap >= 0.0) {
@@ -246,6 +264,9 @@ mod tests {
             ThermalCoupling { conductance: Some(0.0), ..c.clone() },
             ThermalCoupling { conductance: None, ..c.clone() },
             ThermalCoupling { thickness: Some(0.01), ..c.clone() },
+            ThermalCoupling { from_geometry: true, conductivity: Some(0.026), ..c.clone() },
+            ThermalCoupling { conductance: None, from_geometry: true, thickness: Some(0.01), conductivity: Some(0.026), ..c.clone() },
+            ThermalCoupling { conductance: None, from_geometry: true, ..c.clone() },
             ThermalCoupling { thickness: Some(0.01), conductivity: Some(1.), ..c.clone() },
             ThermalCoupling { emissivity_a: Some(0.8), ..c.clone() },
             ThermalCoupling { emissivity_a: Some(0.), emissivity_b: Some(1.), ..c.clone() },

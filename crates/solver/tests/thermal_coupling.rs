@@ -133,15 +133,12 @@ fn rejects_cooriented_faces_and_honours_the_work_limit() {
 }
 
 #[test]
-fn rejects_partial_overlap_excess_gap_and_duplicate_pair() {
-    for reason in ["coverage", "maximum gap", "already belongs"] {
+fn rejects_partial_overlap_and_duplicate_pair() {
+    for reason in ["coverage", "already belongs"] {
         let mut g = slabs(ElementKind::Hex8, 2, if reason == "coverage" { 0.1 } else { 0. }, None);
         hold(&mut g, 0., 300., "left");
-        let mut c = g.model.thermal_coupling("gap").unwrap().clone();
-        if reason == "maximum gap" {
-            c.max_gap = 0.;
-            g.model.replace_thermal_coupling("gap", c).unwrap();
-        } else if reason == "already belongs" {
+        let c = g.model.thermal_coupling("gap").unwrap().clone();
+        if reason == "already belongs" {
             g.model.add_thermal_coupling("duplicate", c).unwrap();
         }
         let e = solve_heat(&g.model, None, &Limits::default()).unwrap_err().to_string();
@@ -185,7 +182,7 @@ fn layer(g: &mut Grid, table: bool, radiation: bool) {
 }
 
 #[test]
-fn parallel_objects_share_one_overlap_and_honor_both_gap_limits() {
+fn parallel_objects_share_one_overlap_without_a_search_limit() {
     let mut g = slabs(ElementKind::Hex8, 3, 0., None);
     hold(&mut g, 1., 425., "left");
     hold(&mut g, 2., 375., "right");
@@ -206,7 +203,8 @@ fn parallel_objects_share_one_overlap_and_honor_both_gap_limits() {
     assert!((f.power - 200. - radiated(425., 375.)).abs() < 1e-8);
     r.max_gap = 0.;
     g.model.replace_thermal_coupling("Radiation", r).unwrap();
-    assert!(solve_heat(&g.model, None, &Limits::default()).unwrap_err().to_string().contains("maximum gap"));
+    let again = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    assert_eq!(again.transfers[0].power, f.power);
     g.model.remove_thermal_coupling("Radiation").unwrap();
     assert!((solve_heat(&g.model, None, &Limits::default()).unwrap().transfers[0].power - 200.).abs() < 1e-8);
 }
@@ -244,7 +242,7 @@ fn gap_laws_conserve_power_in_both_directions_and_at_equal_temperature() {
 }
 
 #[test]
-fn conductivity_over_thickness_is_independent_of_search_distance() {
+fn conductivity_over_thickness_is_independent_of_geometric_gap() {
     let mut g = slabs(ElementKind::Hex8, 3, 0., None);
     hold(&mut g, 0., 500., "hot");
     hold(&mut g, 3., 300., "cold");
@@ -257,6 +255,42 @@ fn conductivity_over_thickness_is_independent_of_search_distance() {
     g.model.replace_thermal_coupling("gap", c).unwrap();
     let layer = solve_heat(&g.model, None, &Limits::default()).unwrap();
     assert_eq!(layer.temperature(), linear.temperature());
+}
+
+#[test]
+fn automatic_thickness_follows_the_mesh_but_manual_thickness_does_not() {
+    let mut g = slabs(ElementKind::Hex8, 3, 0., None);
+    hold(&mut g, 1., 400., "left");
+    hold(&mut g, 2., 300., "right");
+    g.model.add_conductivity_table("Gas", TemperatureTable(vec![[300., 0.02], [400., 0.032]])).unwrap();
+    let mut c = g.model.thermal_coupling("gap").unwrap().clone();
+    c.max_gap = 0.;
+    c.conductance = None;
+    c.conductivity = Some(0.026);
+    c.from_geometry = true;
+    g.model.replace_thermal_coupling("gap", c.clone()).unwrap();
+    let original = g.model.nodes().clone();
+    for gap in [0.002, 0.02, 0.] {
+        for (&l, n) in original.range(100..) {
+            let [x, y, z] = n.xyz;
+            g.model.set_node(l, [0.1 + gap + (x - 0.11), y, z]).unwrap();
+        }
+        let measured = fieldcraft_solver::heat::geometric_gap(&g.model, "A", "B").unwrap();
+        assert!((measured - gap).abs() < 1e-14);
+        for table in [false, true] {
+            let k = ThermalCoupling { conductivity: (!table).then_some(0.026), conductivity_table: table.then(|| "Gas".into()), ..c.clone() };
+            g.model.replace_thermal_coupling("gap", k.clone()).unwrap();
+            let auto = solve_heat(&g.model, None, &Limits::default());
+            if gap == 0. {
+                assert!(auto.unwrap_err().to_string().contains("zero geometric gap"));
+            } else {
+                assert!((auto.unwrap().transfers[0].power - 100. * 0.026 / gap).abs() < 1e-8);
+            }
+            g.model.replace_thermal_coupling("gap", ThermalCoupling { from_geometry: false, thickness: Some(0.02), ..k }).unwrap();
+            let manual = solve_heat(&g.model, None, &Limits::default()).unwrap();
+            assert!((manual.transfers[0].power - 130.).abs() < 1e-8);
+        }
+    }
 }
 
 #[test]

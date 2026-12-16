@@ -245,6 +245,7 @@ fn thermal(p: &Value, radiative: bool) -> Result<fieldcraft_model::ThermalCoupli
         conductivity: opt(p, "conductivity")?,
         conductivity_table: opt(p, "conductivity_table")?,
         thickness: opt(p, "thickness")?,
+        from_geometry: opt::<&str>(p, "thickness_mode")? == Some("geometry"),
         emissivity_a: if radiative { Some(super::req(p, "emissivity_a")?) } else { opt(p, "emissivity_a")? },
         emissivity_b: if radiative { Some(super::req(p, "emissivity_b")?) } else { opt(p, "emissivity_b")? },
         max_gap: opt(p, "max_gap")?.unwrap_or_default(),
