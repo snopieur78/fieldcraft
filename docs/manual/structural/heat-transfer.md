@@ -200,7 +200,7 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
 
 ## Heat transfer across a gap
 
-Open **Interactions → Constraints → Conductive Thermal Coupling** or
+Open **Interactions → Thermal Couplings** and select **Conductive Thermal Coupling** or
 **Radiative Thermal Coupling**. Choose two face sets on
 separately meshed solids. Select the coupling under **Interactions** to
 highlight both sets. The highlight follows the selected faces while editing.
@@ -252,14 +252,14 @@ For a massless layer, choose **λ/e** under **Conductance law**.
 Only the visible physical inputs are submitted. Existing layers with an
 explicit thickness reopen in **User defined** mode.
 
-Use **Interactions → Constraints → Conductivity Table** to enter 2–256
+Use **Interactions → Thermal Couplings → Conductivity Table** to enter 2–256
 [temperature, conductivity] rows in display units. Temperatures must strictly
 increase and conductivity must be positive. The solver interpolates linearly
 and holds the first or last value outside the table. Every coupling that names
 the table shares it. Editing its points invalidates the dependent results.
 Renaming updates the references. Remove those references before deleting the table.
 
-The drop-down's **Generate Conductivity Table** samples a formula on an evenly
+The **Constraints** drop-down’s **Generate Conductivity Table** samples a formula on an evenly
 spaced temperature interval. The limits follow the display units. Within the
 formula, T always means kelvin and the output is always W/(m·K). Use decimal or
 scientific numbers, T, parentheses, +, − (typed as `-`), *, /, ^, exp, ln and
