@@ -30,7 +30,12 @@ fn slabs(kind: ElementKind, divisions: usize, shift: f64, transient: Option<Tran
     for (name, x) in [("A", 1.), ("B", 2.)] {
         g.face_set(name, |p| p[0] == x);
     }
-    g.model.add_thermal_coupling("gap", ThermalCoupling { surface_a: "A".into(), surface_b: "B".into(), conductance: 4., max_gap: 0.01 }).unwrap();
+    g.model
+        .add_thermal_coupling(
+            "gap",
+            ThermalCoupling { surface_a: "A".into(), surface_b: "B".into(), conductance: Some(4.), max_gap: 0.01, ..Default::default() },
+        )
+        .unwrap();
     g
 }
 
@@ -141,5 +146,140 @@ fn rejects_partial_overlap_excess_gap_and_duplicate_pair() {
         }
         let e = solve_heat(&g.model, None, &Limits::default()).unwrap_err().to_string();
         assert!(e.contains(reason), "{e}");
+    }
+}
+
+// Bergman et al., Fundamentals of Heat and Mass Transfer, 7th ed., ch. 13.
+// The reference uses fourth powers directly, independently of the solver's
+// factored secant coefficient and symmetric iteration matrix.
+fn radiated(a: f64, b: f64) -> f64 {
+    STEFAN_BOLTZMANN * (a.powi(4) - b.powi(4)) / (1. / 0.8 + 1. / 0.6 - 1.)
+}
+
+fn layer(g: &mut Grid, table: bool, radiation: bool) {
+    let mut c = g.model.thermal_coupling("gap").unwrap().clone();
+    c.conductance = None;
+    if table {
+        g.model.add_conductivity_table("Gas", TemperatureTable(vec![[300., 0.02], [500., 0.06]])).unwrap();
+        c.conductivity_table = Some("Gas".into());
+        c.thickness = Some(0.01);
+    }
+    if radiation {
+        c.emissivity_a = Some(0.8);
+        c.emissivity_b = Some(0.6);
+    }
+    g.model.replace_thermal_coupling("gap", c).unwrap();
+}
+
+#[test]
+fn gap_laws_conserve_power_in_both_directions_and_at_equal_temperature() {
+    for (table, radiation) in [(true, false), (false, true), (true, true)] {
+        for (a, b) in [(500., 300.), (300., 500.), (400., 400.), (650., 550.)] {
+            let mut g = slabs(ElementKind::Tet4, 2, 0., None);
+            layer(&mut g, table, radiation);
+            hold(&mut g, 1., a, "left");
+            hold(&mut g, 2., b, "right");
+            let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+            let hc = if !table {
+                0.
+            } else if a + b > 1000. {
+                6.
+            } else {
+                4.
+            };
+            let qr = if radiation { radiated(a, b) } else { 0. };
+            let expected = hc * (a - b) + qr;
+            let flow = &r.transfers[0];
+            let terms = flow.components.unwrap();
+            assert!((flow.power - expected).abs() < 1e-8, "{flow:?}");
+            assert!((terms.h_cond - hc).abs() < 1e-10);
+            assert!((terms.radiation - qr).abs() < 1e-8 && (terms.conduction - hc * (a - b)).abs() < 1e-8);
+            if radiation && a == b {
+                assert!((terms.h_rad - 4. * STEFAN_BOLTZMANN * a.powi(3) / (1. / 0.8 + 1. / 0.6 - 1.)).abs() < 1e-9);
+            }
+            let left: f64 = r.nodes.iter().zip(&r.reaction).filter(|(l, _)| **l < 100).map(|(_, q)| q).sum();
+            assert!((left - expected).abs() < 1e-8 && r.reaction_total.abs() < 1e-8);
+        }
+    }
+}
+
+#[test]
+fn conductivity_over_thickness_is_independent_of_search_distance() {
+    let mut g = slabs(ElementKind::Hex8, 3, 0., None);
+    hold(&mut g, 0., 500., "hot");
+    hold(&mut g, 3., 300., "cold");
+    let linear = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    let mut c = g.model.thermal_coupling("gap").unwrap().clone();
+    c.conductance = None;
+    c.max_gap = 0.05;
+    c.thickness = Some(0.01);
+    c.conductivity = Some(0.04);
+    g.model.replace_thermal_coupling("gap", c).unwrap();
+    let layer = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    assert_eq!(layer.temperature(), linear.temperature());
+}
+
+#[test]
+fn nonlinear_free_traces_reproduce_the_series_solution_and_refuse_early_exit() {
+    // Impose exterior temperatures giving known free interface temperatures.
+    for (table, radiation) in [(true, false), (false, true), (true, true)] {
+        let mut g = slabs(ElementKind::Hex8, 3, 0., None);
+        layer(&mut g, table, radiation);
+        let (a, b) = (425., 375.);
+        let q = if table { 4. * (a - b) } else { 0. } + if radiation { radiated(a, b) } else { 0. };
+        hold(&mut g, 0., a + 0.1 * q, "hot");
+        hold(&mut g, 3., b - 0.1 * q, "cold");
+        let err = solve_heat(&g.model, None, &Limits { max_newton_iterations: 1, ..Default::default() }).unwrap_err();
+        assert!(matches!(err, fieldcraft_solver::Error::NotConverged(_)), "{err}");
+        let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        assert!((r.transfers[0].power - q).abs() < 1e-6, "{:?}", r.transfers);
+        for (label, t) in r.nodes.iter().zip(r.temperature()) {
+            match g.param[label][0] {
+                1. => assert!((t - a).abs() < 1e-7),
+                2. => assert!((t - b).abs() < 1e-7),
+                _ => {}
+            }
+        }
+        assert!(r.reaction_total.abs() < 1e-7);
+    }
+}
+
+#[test]
+fn internal_radiation_with_a_power_input_transmits_heat_without_an_ambient_sink() {
+    let mut g = slabs(ElementKind::Hex8, 2, 0., None);
+    layer(&mut g, false, true);
+    g.face_set("inlet", |p| p[0] == 0.);
+    g.load("power", Load::SurfaceFlux { set: "inlet".into(), flux: 100. });
+    hold(&mut g, 3., 300., "cold");
+    let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    assert!((r.transfers[0].power - 100.).abs() < 1e-6);
+    assert!((r.reaction_total + 100.).abs() < 1e-6);
+}
+
+#[test]
+fn nonlinear_transient_weights_both_gap_endpoints_and_conserves_each_slab() {
+    for theta in [0.5, 1.] {
+        let dt = 0.1;
+        let mut g = slabs(ElementKind::Hex8, 2, 0., Some(Transient { initial_temperature: 300., end_time: 0.4, increment: dt, theta }));
+        layer(&mut g, true, true);
+        g.face_set("inlet", |p| p[0] == 0.);
+        g.load("power", Load::SurfaceFlux { set: "inlet".into(), flux: 10. });
+        let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        let mut old_q = 0.;
+        let mut old_energy = 0.;
+        for frame in r.frames.iter().skip(1) {
+            let surface = |x: f64| {
+                let set = g.nodes_where(|p| p[0] == x);
+                set.iter().map(|l| frame[r.nodes.binary_search(l).unwrap()]).sum::<f64>() / set.len() as f64
+            };
+            let (a, b) = (surface(1.), surface(2.));
+            let h = 2. + 0.02 * ((a + b) / 2. - 300.).clamp(0., 200.);
+            let q = h * (a - b) + radiated(a, b);
+            let energy = 0.05 * (b + surface(3.) - 600.);
+            assert!(((energy - old_energy) / dt - theta * q - (1. - theta) * old_q).abs() < 1e-6);
+            (old_q, old_energy) = (q, energy);
+        }
+        assert!((r.last_increment.unwrap().stored - 10.).abs() < 1e-6);
+        assert!((r.transfers[0].power - old_q).abs() < 1e-6);
     }
 }

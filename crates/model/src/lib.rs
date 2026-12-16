@@ -232,6 +232,8 @@ pub struct Model {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     thermal_couplings: BTreeMap<String, ThermalCoupling>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    conductivity_tables: BTreeMap<String, TemperatureTable>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     bonds: BTreeMap<String, Bond>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     cyclic_symmetries: BTreeMap<String, CyclicSymmetry>,
@@ -336,6 +338,8 @@ struct ModelData {
     ties: BTreeMap<String, Tie>,
     #[serde(default)]
     thermal_couplings: BTreeMap<String, ThermalCoupling>,
+    #[serde(default)]
+    conductivity_tables: BTreeMap<String, TemperatureTable>,
     #[serde(default)]
     bonds: BTreeMap<String, Bond>,
     #[serde(default)]
@@ -447,6 +451,9 @@ impl TryFrom<ModelData> for Model {
         }
         for (n, v) in d.ties {
             m.add_tie(&n, v)?;
+        }
+        for (n, v) in d.conductivity_tables {
+            m.add_conductivity_table(&n, v)?;
         }
         for (n, v) in d.thermal_couplings {
             m.add_thermal_coupling(&n, v)?;
@@ -661,6 +668,7 @@ impl Model {
             contacts: self.contacts.clone(),
             ties: self.ties.clone(),
             thermal_couplings: self.thermal_couplings.clone(),
+            conductivity_tables: self.conductivity_tables.clone(),
             bonds: self.bonds.clone(),
             cyclic_symmetries: self.cyclic_symmetries.clone(),
             masses: self.masses.clone(),
@@ -740,7 +748,7 @@ impl Model {
     }
 
     /// Counts of each kind of definition, for summaries.
-    pub fn definition_counts(&self) -> [(&'static str, usize); 28] {
+    pub fn definition_counts(&self) -> [(&'static str, usize); 29] {
         [
             ("sets", self.sets.len()),
             ("materials", self.materials.len()),
@@ -750,6 +758,7 @@ impl Model {
             ("contacts", self.contacts.len()),
             ("ties", self.ties.len()),
             ("thermal_couplings", self.thermal_couplings.len()),
+            ("conductivity_tables", self.conductivity_tables.len()),
             ("bonds", self.bonds.len()),
             ("cyclic_symmetries", self.cyclic_symmetries.len()),
             ("masses", self.masses.len()),

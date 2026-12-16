@@ -31,8 +31,9 @@
 //!   steady solve starts from the lumped balance: the uniform temperature at which the faces
 //!   radiate the heat supplied (or the highest prescribed temperature, if higher), and is refused
 //!   when that is 0 K (no heat, no held temperature, surroundings at 0 K). Temperatures are
-//!   absolute (the model is in kelvin); faces see only the ambient, not each other. Without
-//!   radiation the solve is linear and factored once, as above.
+//!   absolute (the model is in kelvin). A separate thermal coupling exchanges heat
+//!   between two surfaces. Its nonlinear terms enter both endpoints of the same
+//!   θ rule and the same residual check, with opposite signs on the two sides.
 //!
 //! The heat flux −k∇T is reported at the integration points and averaged at the nodes; the heat
 //! flow at prescribed temperatures is the reaction K T − f (C Ṫ included in transient steps).
@@ -306,6 +307,23 @@ pub struct InterfaceFlow {
     pub surface_b: String,
     pub area: f64,
     pub power: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<TransferComponents>,
+}
+
+/// Signed powers (W) and area-averaged coefficients (W/(m² K)) at the final frame.
+#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TransferComponents {
+    pub conduction: f64,
+    pub radiation: f64,
+    pub h_cond: f64,
+    pub h_rad: f64,
+}
+
+impl TransferComponents {
+    pub fn is_finite(&self) -> bool {
+        self.conduction.is_finite() && self.radiation.is_finite() && (self.h_cond + self.h_rad).is_finite() && self.h_cond >= 0. && self.h_rad >= 0.
+    }
 }
 
 /// The result of a heat transfer step.
@@ -680,8 +698,8 @@ struct Solution {
     frames: Vec<Vec<f64>>,
     /// Ṫ over the last increment (zero when steady).
     rate: Vec<f64>,
-    /// The heat each node loses by radiation at the end temperatures (zero without radiation).
-    radiated: Vec<f64>,
+    /// Nodal losses to the ambient and across nonlinear internal interfaces.
+    nonlinear_loss: Vec<f64>,
     start: Option<IncrementStart>,
     factor_entries: usize,
     warnings: Vec<String>,
@@ -785,13 +803,16 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
     let n = mesh.labels.len();
     let mut p = Problem { model, resolved, step, limits, graph, mesh, eqs, radiation, k, c, f, taken, factored: None, entries: 0 };
     let mut start = None;
-    let (times, frames, rate, radiated) = match transient.filter(|_| p.c.is_some()) {
+    let (times, frames, rate, nonlinear_loss) = match transient.filter(|_| p.c.is_some()) {
         Some(tr) => {
             let steps = tr.increments();
             let dt = tr.end_time / steps as f64;
             let every = (steps.saturating_mul(n) / MAX_TEMPERATURE_VALUES.max(1)).saturating_add(1);
             let mut t = vec![tr.initial_temperature; n];
-            let mut radiated = radiate(&p.radiation, &p.mesh.layout, &t, None)?.0;
+            let mut nonlinear_loss = radiate(&p.radiation, &p.mesh.layout, &t, None)?.0;
+            for gap in p.mesh.interfaces.iter().filter(|g| g.nonlinear()) {
+                gap.exchange(&t, Some(interface::Assembly { loss: &mut nonlinear_loss, tangent: None }))?;
+            }
             let mut previous = t.clone();
             let (mut frames, mut times) = (vec![t.clone()], vec![0.0]);
             // A = C + θΔt K and B = C − (1 − θ)Δt K, built once when nothing makes them follow
@@ -831,7 +852,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                             (Cow::Owned(a), mul(&b, &t))
                         }
                     };
-                    for ((r, fj), lost) in rhs.iter_mut().zip(&p.f).zip(&radiated) {
+                    for ((r, fj), lost) in rhs.iter_mut().zip(&p.f).zip(&nonlinear_loss) {
                         *r += dt * fj - (1.0 - tr.theta) * dt * lost;
                     }
                     for ((_, g), w) in supplied.iter().zip(&weights) {
@@ -846,7 +867,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                     // Frame thinning may omit T_n. Form the old endpoint here, with
                     // the very same K as in the final, converged θ equation.
                     let mut old = mul(&p.k, &t);
-                    for ((x, r), f) in old.iter_mut().zip(&radiated).zip(&p.f) {
+                    for ((x, r), f) in old.iter_mut().zip(&nonlinear_loss).zip(&p.f) {
                         *x += r - f;
                     }
                     for (a, g) in &supplied {
@@ -859,7 +880,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                         if tr.theta == 1.0 { 0.0 } else { load_flows(model, resolved, &p.mesh, step, &t, t_start)?.iter().map(|l| l.heat).sum() };
                     start = Some(IncrementStart { residual: old, supplied, theta: tr.theta, dt });
                 }
-                radiated = lost;
+                nonlinear_loss = lost;
                 previous = std::mem::replace(&mut t, next);
                 if i % every == 0 || i == steps {
                     frames.push(t.clone());
@@ -874,10 +895,25 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                 }
             }
             let rate = t.iter().zip(&previous).map(|(a, b)| (a - b) / dt).collect();
-            (times, frames, rate, radiated)
+            (times, frames, rate, nonlinear_loss)
         }
         None => {
-            let start = if p.radiation.is_empty() {
+            let gap_es: f64 = p.mesh.interfaces.iter().map(interface::Interface::radiation_area).sum();
+            let start = if gap_es > 0. {
+                // A radiation-only gap has zero conductance at 0 K. Seed it from
+                // the reservoirs and the black-body balance of incoming power.
+                let sink = step
+                    .loads
+                    .iter()
+                    .filter_map(|n| match model.load(n) {
+                        Some(Load::Convection { sink, .. }) => Some(*sink),
+                        _ => None,
+                    })
+                    .fold(held, f64::max);
+                let supplied = p.f.iter().sum::<f64>().max(0.);
+                let guess = steady_start(&p.radiation, &p.f, sink).max(libm::pow(supplied / gap_es, 0.25));
+                vec![guess; n]
+            } else if p.radiation.is_empty() {
                 vec![0.0; n]
             } else {
                 let start = steady_start(&p.radiation, &p.f, held);
@@ -888,13 +924,13 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                 }
                 vec![start; n]
             };
-            let (t, radiated) = p.settle(start, 1.0, |p: &Problem| Ok((Cow::Owned(p.k.clone()), p.f.clone())))?;
-            (vec![0.0], vec![t], vec![0.0; n], radiated)
+            let (t, nonlinear_loss) = p.settle(start, 1.0, |p: &Problem| Ok((Cow::Owned(p.k.clone()), p.f.clone())))?;
+            (vec![0.0], vec![t], vec![0.0; n], nonlinear_loss)
         }
     };
     let ranges = p.mesh.ranges(&frames, transient.is_some());
     let Problem { mesh, eqs, k, c, f, entries: factor_entries, .. } = p;
-    Ok(Solution { mesh, eqs, k, c, f, times, frames, rate, radiated, start, factor_entries, warnings, ranges })
+    Ok(Solution { mesh, eqs, k, c, f, times, frames, rate, nonlinear_loss, start, factor_entries, warnings, ranges })
 }
 
 /// The increment an error of a transient step happened in, when it is a radiation solve that
@@ -943,7 +979,13 @@ struct Problem<'a> {
 impl Problem<'_> {
     /// Most solves of one [`Problem::settle`]: Newton's with radiation, Picard's without.
     fn cap(&self) -> usize {
-        if self.radiation.is_empty() { MAX_PICARD_ITERATIONS } else { MAX_RADIATION_ITERATIONS.min(self.limits.max_newton_iterations) }
+        if !self.radiation.is_empty() {
+            MAX_RADIATION_ITERATIONS.min(self.limits.max_newton_iterations)
+        } else if self.mesh.interfaces.iter().any(interface::Interface::nonlinear) {
+            MAX_PICARD_ITERATIONS.min(self.limits.max_newton_iterations)
+        } else {
+            MAX_PICARD_ITERATIONS
+        }
     }
 
     /// Reduce, factor and solve M T = rhs (the prescribed values applied), the temperatures
@@ -979,13 +1021,14 @@ impl Problem<'_> {
     /// than [`PICARD_TOLERANCE`] from those its properties were taken at. At most
     /// [`Problem::cap`] solves. Returns T and r(T) only after both criteria are met.
     fn settle<'f>(&mut self, start: Vec<f64>, s: f64, system: impl Fn(&Problem) -> Result<(Cow<'f, Csr>, Vec<f64>)>) -> Result<(Vec<f64>, Vec<f64>)> {
-        let radiating = !self.radiation.is_empty();
+        let gaps = self.mesh.interfaces.iter().any(interface::Interface::nonlinear);
+        let nonlinear_faces = !self.radiation.is_empty() || gaps;
         let variable = !self.mesh.variables.is_empty();
         let cap = self.cap();
         let mut t = start;
         let (mut a, mut g) = system(self)?;
         let mut lost = vec![0.0; t.len()];
-        let (mut solved, mut steady, mut balanced) = (false, !variable, !radiating);
+        let (mut solved, mut steady, mut balanced) = (false, !variable, !nonlinear_faces);
         let (mut residual, mut flows) = (f64::INFINITY, 0.0);
         for k in 0..=cap {
             fieldcraft_model::progress::check()?;
@@ -999,7 +1042,7 @@ impl Problem<'_> {
                     (a, g) = system(self)?;
                 }
             }
-            if !radiating {
+            if !nonlinear_faces {
                 if solved && steady {
                     return Ok((t, lost));
                 }
@@ -1011,8 +1054,11 @@ impl Problem<'_> {
                 continue;
             }
             let mut m = a.as_ref().clone();
-            let jt;
+            let mut jt;
             (lost, jt) = radiate(&self.radiation, &self.mesh.layout, &t, Some((&mut m, s)))?;
+            for gap in self.mesh.interfaces.iter().filter(|g| g.nonlinear()) {
+                gap.exchange(&t, Some(interface::Assembly { loss: &mut lost, tangent: Some((&mut m, &self.mesh.layout, s, &mut jt)) }))?;
+            }
             let at = mul(&a, &t);
             // |A|, entry by entry: the size of the conducted (and stored) heat.
             let mut size = a.as_ref().clone();
@@ -1039,8 +1085,9 @@ impl Problem<'_> {
             solved = true;
         }
         if !balanced {
+            let (what, method) = if gaps { ("nonlinear interface heat transfer", "iterations") } else { ("radiation", "Newton iterations") };
             return Err(Error::NotConverged(format!(
-                "the radiation did not settle in {cap} Newton iterations (heat out of balance {residual:.3e} against flows of {flows:.3e})"
+                "the {what} did not settle in {cap} {method} (heat out of balance {residual:.3e} against flows of {flows:.3e})"
             )));
         }
         Err(Error::NotConverged(format!("temperature-dependent properties did not settle in {cap} solves")))
@@ -1080,8 +1127,8 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
     // Reactions: the heat each prescribed node supplies, T_pᵀ (K T + r + C Ṫ − f) (a tied node
     // held through its main nodes passes its share to them).
     let kt = mul(&s.k, t);
-    // K T plus what radiates away.
-    let out: Vec<f64> = kt.iter().zip(&s.radiated).map(|(a, b)| a + b).collect();
+    // K T plus the nonlinear losses, including internal transfers.
+    let out: Vec<f64> = kt.iter().zip(&s.nonlinear_loss).map(|(a, b)| a + b).collect();
     let ct = s.c.as_ref().map(|c| mul(c, &s.rate));
     let mut residual: Vec<f64> = out.iter().zip(&s.f).map(|(o, f)| o - f).collect();
     // Count only external loads. Summing K T would rely on cancellation of
@@ -1107,7 +1154,7 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
     let (flux, elements) = fluxes(&s.mesh, t)?;
     let transfers = s.mesh.interfaces.iter().map(|i| i.flow(t)).collect::<Result<_>>()?;
     // Measured against the gross heat flows, which cancel in the net sums.
-    let scale = reaction.iter().chain(&s.f).chain(&s.radiated).map(|v| v.abs()).sum::<f64>();
+    let scale = reaction.iter().chain(&s.f).chain(&s.nonlinear_loss).map(|v| v.abs()).sum::<f64>();
     let (net, scale) = match last_increment {
         Some(b) => (b.supplied + reaction_total - b.stored, scale + b.stored.abs() + b.supplied.abs()),
         None => (applied_total + reaction_total, scale),

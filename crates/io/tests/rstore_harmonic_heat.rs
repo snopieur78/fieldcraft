@@ -85,6 +85,7 @@ fn heat() -> HeatResult {
             surface_b: "cold".into(),
             area: 0.5,
             power: -6.0,
+            components: Some(fieldcraft_solver::heat::TransferComponents { conduction: -2., radiation: -4., h_cond: 1., h_rad: 2. }),
         }],
         step: "Heat".into(),
         nodes: vec![1, 2, 3, 4],

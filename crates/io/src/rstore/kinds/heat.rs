@@ -144,7 +144,7 @@ pub fn check(h: &HeatResult) -> Result<()> {
     {
         return Err(Error::Invalid("invalid last heat increment".into()));
     }
-    if h.transfers.iter().any(|t| !(t.area > 0.0 && t.area.is_finite() && t.power.is_finite())) {
+    if h.transfers.iter().any(|t| !(t.area > 0.0 && t.area.is_finite() && t.power.is_finite()) || t.components.is_some_and(|c| !c.is_finite())) {
         return Err(Error::Invalid("invalid thermal interface area or power".into()));
     }
     if !ascending(&h.nodes) {

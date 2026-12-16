@@ -236,12 +236,17 @@ pub const DELETE: CommandSpec = CommandSpec {
     },
 };
 
-/// A finite thermal conductance between independent temperature fields.
+/// A massless gap between independent temperature fields.
 fn thermal(p: &Value) -> Result<fieldcraft_model::ThermalCoupling> {
     Ok(fieldcraft_model::ThermalCoupling {
         surface_a: text(p, "surface_a")?.into(),
         surface_b: text(p, "surface_b")?.into(),
-        conductance: super::req(p, "conductance")?,
+        conductance: opt(p, "conductance")?,
+        conductivity: opt(p, "conductivity")?,
+        conductivity_table: opt(p, "conductivity_table")?,
+        thickness: opt(p, "thickness")?,
+        emissivity_a: opt(p, "emissivity_a")?,
+        emissivity_b: opt(p, "emissivity_b")?,
         max_gap: opt(p, "max_gap")?.unwrap_or_default(),
     })
 }

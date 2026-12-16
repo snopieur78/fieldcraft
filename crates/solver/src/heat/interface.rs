@@ -5,12 +5,20 @@
 //! as in fieldcraft_fem::mortar). No constraint rows or multiplier basis.
 //! All faces on each side must lie in one plane. Check coverage per face
 //! and disallow self-overlap so holes cannot be masked by duplicate areas.
-use super::{HeatMesh, InterfaceFlow, tie_faces};
+//!
+//! The local mean-temperature approximation for a thin layer follows
+//! Fourier's law. For diffuse gray parallel plates with unit view factor,
+//! use the two-surface resistance network (Bergman et al., Fundamentals
+//! of Heat and Mass Transfer, 7th ed., ch. 13). Evaluate both temperatures
+//! at the same quadrature point, before taking powers or sampling a table.
+use super::{HeatMesh, InterfaceFlow, TransferComponents, tie_faces};
+use crate::sparse::{Csr, add_block};
 use crate::{Error, Limits, Result};
 use fieldcraft_fem::contact::{Grid, bounds};
 use fieldcraft_fem::frame::{Vec3, dot, norm, scale, sub, unit};
 use fieldcraft_fem::mortar::{area_vector, integrate_faces};
-use fieldcraft_model::{Model, Resolved};
+use fieldcraft_fem::{DofLayout, DofSet};
+use fieldcraft_model::{Model, Resolved, STEFAN_BOLTZMANN, TemperatureTable};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
@@ -19,6 +27,9 @@ pub(super) struct Interface {
     surface_a: String,
     surface_b: String,
     area: f64,
+    constant: f64,
+    layer: Option<(TemperatureTable, f64)>,
+    es: f64,
     pub blocks: Vec<Block>,
 }
 
@@ -28,9 +39,101 @@ pub(super) struct Block {
     pub matrix: Vec<f64>,
     // The integral of h b, for the power from A to B.
     weights: Vec<f64>,
+    split: usize,
+    samples: Vec<Sample>,
+}
+
+#[derive(Debug, Clone)]
+struct Sample {
+    weight: f64,
+    // At most two four-node faces. The B trace carries the opposite sign.
+    trace: [f64; 8],
+}
+
+/// Accumulate the nonlinear loss and the action of its symmetric linearization.
+pub(super) struct Assembly<'a> {
+    pub loss: &'a mut [f64],
+    pub tangent: Option<(&'a mut Csr, &'a DofLayout, f64, &'a mut [f64])>,
 }
 
 impl Interface {
+    pub fn nonlinear(&self) -> bool {
+        self.layer.is_some() || self.es > 0.0
+    }
+
+    pub fn radiation_area(&self) -> f64 {
+        self.es * self.area
+    }
+
+    pub fn exchange(&self, t: &[f64], mut assembly: Option<Assembly<'_>>) -> Result<TransferComponents> {
+        let mut totals = TransferComponents { h_cond: self.constant, ..Default::default() };
+        for block in &self.blocks {
+            fieldcraft_model::progress::check()?;
+            let n = block.nodes.len();
+            let mut temperatures = [0.; 8];
+            for (v, i) in temperatures.iter_mut().zip(&block.nodes) {
+                *v = *t.get(*i).ok_or_else(|| Error::Internal("thermal interface node".into()))?;
+            }
+            let mut matrix = [0.; 64];
+            for point in &block.samples {
+                let mut a = 0.;
+                let mut b = 0.;
+                for (i, (v, ni)) in temperatures.iter().zip(point.trace).take(n).enumerate() {
+                    if i < block.split {
+                        a += ni * v;
+                    } else {
+                        b -= ni * v;
+                    }
+                }
+                if !(a.is_finite() && b.is_finite() && a >= 0. && b >= 0.) {
+                    return Err(Error::Invalid(format!("thermal coupling `{}`: expected finite absolute temperatures in kelvin", self.name)));
+                }
+                let hc = self.layer.as_ref().map_or(0., |(table, e)| table.value(0.5 * a + 0.5 * b) / e);
+                let hr = if self.es > 0. { self.es * (a + b) * (a * a + b * b) } else { 0. };
+                if self.layer.is_some() && !(hc > 0. && hc.is_finite()) {
+                    return Err(Error::Invalid(format!("thermal coupling `{}`: layer conductance outside numeric range", self.name)));
+                }
+                let jump = a - b;
+                let w = point.weight;
+                totals.conduction += w * hc * jump;
+                totals.radiation += w * hr * jump;
+                totals.h_cond += w * hc / self.area;
+                totals.h_rad += w * hr / self.area;
+                if let Some(target) = assembly.as_mut() {
+                    // Picard for lambda. For radiation the exact two-sided Jacobian
+                    // is asymmetric. Bound both slopes by 4 es max(A,B)^3 (the
+                    // derivative of es T^4); use that symmetric conductance only
+                    // in the correction. The residual always uses the exact flux.
+                    let slope = if self.es > 0. { hc + 4. * self.es * a.max(b).powi(3) } else { hc };
+                    for ((node, ni), row) in block.nodes.iter().zip(point.trace).zip(matrix.chunks_exact_mut(n)) {
+                        if let Some(r) = target.loss.get_mut(*node) {
+                            *r += w * ni * (hc + hr) * jump;
+                        }
+                        if let Some((_, _, scale, jt)) = target.tangent.as_mut() {
+                            if let Some(j) = jt.get_mut(*node) {
+                                *j += w * ni * slope * jump;
+                            }
+                            for (v, nj) in row.iter_mut().zip(point.trace) {
+                                *v += *scale * w * slope * (ni * nj);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((matrix_out, layout, _, _)) = assembly.as_mut().and_then(|a| a.tangent.as_mut()) {
+                let data = matrix.get(..n * n).ok_or_else(|| Error::Internal("thermal interface matrix".into()))?;
+                if data.iter().any(|v| !v.is_finite()) {
+                    return Err(Error::Invalid(format!("thermal coupling `{}`: non-finite conductance", self.name)));
+                }
+                add_block(matrix_out, layout, &block.nodes, DofSet::TEMPERATURE, data)?;
+            }
+        }
+        if !totals.is_finite() {
+            return Err(Error::Invalid(format!("thermal coupling `{}`: non-finite heat transfer", self.name)));
+        }
+        Ok(totals)
+    }
+
     pub fn flow(&self, t: &[f64]) -> Result<InterfaceFlow> {
         let mut power = 0.0;
         for block in &self.blocks {
@@ -41,10 +144,25 @@ impl Interface {
                 power += w * (at(n)? - origin);
             }
         }
+        let components = if self.nonlinear() {
+            let mut terms = self.exchange(t, None)?;
+            terms.conduction += power;
+            power = terms.conduction + terms.radiation;
+            Some(terms)
+        } else {
+            None
+        };
         if !power.is_finite() {
             return Err(Error::Invalid(format!("thermal coupling `{}`: non-finite power", self.name)));
         }
-        Ok(InterfaceFlow { name: self.name.clone(), surface_a: self.surface_a.clone(), surface_b: self.surface_b.clone(), area: self.area, power })
+        Ok(InterfaceFlow {
+            name: self.name.clone(),
+            surface_a: self.surface_a.clone(),
+            surface_b: self.surface_b.clone(),
+            area: self.area,
+            power,
+            components,
+        })
     }
 }
 
@@ -118,15 +236,23 @@ fn unique(faces: &[Face], grid: &Grid, owner: &str, work: &mut usize) -> Result<
     Ok(())
 }
 
-fn pair(a: &Face, b: &Face, h: f64) -> Result<(f64, Block)> {
+fn pair(a: &Face, b: &Face, h: f64, nonlinear: bool) -> Result<(f64, Block)> {
     let (na, nb) = (a.nodes.len(), b.nodes.len());
     let n = na + nb;
     let mut area = 0.0;
     let mut matrix = vec![0.0; n * n];
     let mut weights = vec![0.0; n];
+    let mut samples = Vec::new();
     integrate_faces(&a.x, &b.x, |p| {
         area += p.weight;
         let trace = || p.secondary.iter().take(na).copied().chain(p.main.iter().take(nb).map(|v| -v));
+        if nonlinear {
+            let mut shape = [0.; 8];
+            for (v, ni) in shape.iter_mut().zip(trace()) {
+                *v = ni;
+            }
+            samples.push(Sample { weight: p.weight, trace: shape });
+        }
         for ((w, row), ni) in weights.iter_mut().zip(matrix.chunks_exact_mut(n)).zip(trace()) {
             *w += p.weight * h * ni;
             for (v, nj) in row.iter_mut().zip(trace()) {
@@ -139,7 +265,7 @@ fn pair(a: &Face, b: &Face, h: f64) -> Result<(f64, Block)> {
         return Err(Error::Invalid("non-finite thermal interface integral".into()));
     }
     let nodes = a.nodes.iter().chain(&b.nodes).copied().collect();
-    Ok((area, Block { nodes, matrix, weights }))
+    Ok((area, Block { nodes, matrix, weights, split: na, samples }))
 }
 
 pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits: &Limits) -> Result<Vec<Interface>> {
@@ -180,8 +306,38 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits:
         unique(&a, &grid(&a), &owner, &mut work)?;
         unique(&b, &index, &owner, &mut work)?;
         let mut candidates = Vec::new();
-        let mut interface =
-            Interface { name: name.clone(), surface_a: c.surface_a.clone(), surface_b: c.surface_b.clone(), area: 0.0, blocks: Vec::new() };
+        let constant = c.conductance.or_else(|| c.conductivity.zip(c.thickness).map(|(k, e)| k / e)).unwrap_or_default();
+        let layer = c
+            .conductivity_table
+            .as_ref()
+            .zip(c.thickness)
+            .map(|(key, e)| {
+                model
+                    .conductivity_tables()
+                    .get(key)
+                    .cloned()
+                    .map(|table| (table, e))
+                    .ok_or_else(|| Error::Invalid(format!("{owner}: missing conductivity table `{key}`")))
+            })
+            .transpose()?;
+        // Algebraically 1 / (1/a + 1/b - 1), without reciprocals of tiny emissivities.
+        let es = c.emissivity_a.zip(c.emissivity_b).map_or(0., |(a, b)| {
+            let (lo, hi) = (a.min(b), a.max(b));
+            STEFAN_BOLTZMANN * (lo / (1. + lo / hi - lo))
+        });
+        if !constant.is_finite() || c.conductivity.is_some() && constant == 0. || c.emissivity_a.is_some() && es == 0. {
+            return Err(Error::Invalid(format!("{owner}: conductance outside numeric range")));
+        }
+        let mut interface = Interface {
+            name: name.clone(),
+            surface_a: c.surface_a.clone(),
+            surface_b: c.surface_b.clone(),
+            area: 0.0,
+            constant,
+            layer,
+            es,
+            blocks: Vec::new(),
+        };
         for left in &mut a {
             fieldcraft_model::progress::check()?;
             let projected: Vec<_> = left.x.iter().map(|x| fieldcraft_fem::frame::add(*x, scale(normal, gap))).collect();
@@ -189,9 +345,10 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits:
             debit(&mut work, candidates.len())?;
             for &j in &candidates {
                 let Some(right) = b.get_mut(j as usize) else { continue };
-                let (area, block) = pair(left, right, c.conductance)?;
+                let (area, block) = pair(left, right, constant, interface.nonlinear())?;
                 if area > 0.0 {
                     debit(&mut entries, block.matrix.len())?;
+                    debit(&mut entries, block.samples.len() * 9)?;
                     interface.area += area;
                     left.covered += area;
                     right.covered += area;
