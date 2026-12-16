@@ -19,11 +19,12 @@ use fieldcraft_fem::frame::{Vec3, dot, norm, scale, sub, unit};
 use fieldcraft_fem::mortar::{area_vector, integrate_faces};
 use fieldcraft_fem::{DofLayout, DofSet};
 use fieldcraft_model::{Model, Resolved, STEFAN_BOLTZMANN, TemperatureTable};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
 pub(super) struct Interface {
     name: String,
+    radiative_coupling: Option<String>,
     surface_a: String,
     surface_b: String,
     area: f64,
@@ -157,6 +158,7 @@ impl Interface {
         }
         Ok(InterfaceFlow {
             name: self.name.clone(),
+            radiative_coupling: self.radiative_coupling.clone(),
             surface_a: self.surface_a.clone(),
             surface_b: self.surface_b.clone(),
             area: self.area,
@@ -281,7 +283,25 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits:
         used.extend(faces(&tie.main));
         used.extend(faces(&tie.secondary));
     }
+    // Pair one object of each kind by the unordered set names. Both laws then
+    // share quadrature, coverage checks and one signed total. Different pairs
+    // still cannot reuse faces, including aliases and partially overlapping sets.
+    let mut objects = BTreeMap::new();
     for (name, c) in model.thermal_couplings() {
+        let (a, b) = (&c.surface_a, &c.surface_b);
+        let key = (a.min(b), a.max(b), c.is_radiative());
+        if let Some((other, _)) = objects.insert(key, (name, c)) {
+            return Err(Error::Invalid(format!("thermal coupling `{name}`: pair already belongs to `{other}` for this mechanism")));
+        }
+    }
+    for (name, c) in model.thermal_couplings() {
+        let (a, b) = (&c.surface_a, &c.surface_b);
+        let parallel = objects.get(&(a.min(b), a.max(b), !c.is_radiative())).copied();
+        if c.is_radiative() && parallel.is_some() {
+            continue;
+        }
+        let radiation = parallel.map_or(c, |(_, r)| r);
+        let max_gap = c.max_gap.min(radiation.max_gap);
         let owner = format!("thermal coupling `{name}`");
         for face in faces(&c.surface_a).chain(faces(&c.surface_b)) {
             if !used.insert(face) {
@@ -295,7 +315,7 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits:
         let gap = dot(sub(ob, oa), normal);
         let length = a.iter().chain(&b).map(|f| f.area.sqrt()).fold(0.0, f64::max);
         let eps = tolerance() * length;
-        if norm(sub(normal, scale(other, -1.0))) > tolerance() || gap < -eps || gap > c.max_gap + eps {
+        if norm(sub(normal, scale(other, -1.0))) > tolerance() || gap < -eps || gap > max_gap + eps {
             return Err(Error::Invalid(format!("{owner}: surfaces must face each other within the maximum gap")));
         }
         let slots: BTreeSet<_> = a.iter().flat_map(|f| f.nodes.iter().copied()).collect();
@@ -321,15 +341,16 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, limits:
             })
             .transpose()?;
         // Algebraically 1 / (1/a + 1/b - 1), without reciprocals of tiny emissivities.
-        let es = c.emissivity_a.zip(c.emissivity_b).map_or(0., |(a, b)| {
+        let es = radiation.emissivity_a.zip(radiation.emissivity_b).map_or(0., |(a, b)| {
             let (lo, hi) = (a.min(b), a.max(b));
             STEFAN_BOLTZMANN * (lo / (1. + lo / hi - lo))
         });
-        if !constant.is_finite() || c.conductivity.is_some() && constant == 0. || c.emissivity_a.is_some() && es == 0. {
+        if !constant.is_finite() || c.conductivity.is_some() && constant == 0. || radiation.is_radiative() && es == 0. {
             return Err(Error::Invalid(format!("{owner}: conductance outside numeric range")));
         }
         let mut interface = Interface {
             name: name.clone(),
+            radiative_coupling: parallel.map(|(n, _)| n.clone()),
             surface_a: c.surface_a.clone(),
             surface_b: c.surface_b.clone(),
             area: 0.0,

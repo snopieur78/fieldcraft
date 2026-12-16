@@ -81,6 +81,7 @@ fn heat() -> HeatResult {
         last_increment: Some(fieldcraft_solver::heat::IncrementBalance { duration: 1.0, theta: 0.5, supplied: 10.0, stored: 19.5 }),
         transfers: vec![fieldcraft_solver::heat::InterfaceFlow {
             name: "gap".into(),
+            radiative_coupling: Some("radiation".into()),
             surface_a: "hot".into(),
             surface_b: "cold".into(),
             area: 0.5,

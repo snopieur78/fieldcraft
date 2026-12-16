@@ -303,6 +303,10 @@ pub struct IncrementBalance {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct InterfaceFlow {
     pub name: String,
+    /// A parallel radiation object on this pair. Positive power follows the
+    /// conductive object's A-to-B orientation, even if the second pair is reversed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radiative_coupling: Option<String>,
     pub surface_a: String,
     pub surface_b: String,
     pub area: f64,

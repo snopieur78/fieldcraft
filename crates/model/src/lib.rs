@@ -455,9 +455,7 @@ impl TryFrom<ModelData> for Model {
         for (n, v) in d.conductivity_tables {
             m.add_conductivity_table(&n, v)?;
         }
-        for (n, v) in d.thermal_couplings {
-            m.add_thermal_coupling(&n, v)?;
-        }
+        m.load_thermal_couplings(d.thermal_couplings)?;
         for (n, v) in d.bonds {
             m.add_bond(&n, v)?;
         }

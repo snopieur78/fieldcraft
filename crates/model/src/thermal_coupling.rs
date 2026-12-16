@@ -33,7 +33,47 @@ pub struct ThermalCoupling {
     pub max_gap: f64,
 }
 
+impl ThermalCoupling {
+    /// Valid definitions have exactly one mechanism. Both emissivities are required together.
+    pub fn is_radiative(&self) -> bool {
+        self.emissivity_a.is_some()
+    }
+}
+
 impl Model {
+    /// Split the combined definitions saved by the nonlinear gap prototype.
+    /// Reserve every original name before assigning names to the extra objects.
+    pub(crate) fn load_thermal_couplings(&mut self, saved: BTreeMap<String, ThermalCoupling>) -> Result<()> {
+        let mut radiation = Vec::new();
+        for (name, mut c) in saved {
+            if c.is_radiative() && (c.conductance.is_some() || c.thickness.is_some()) {
+                let r = ThermalCoupling {
+                    surface_a: c.surface_a.clone(),
+                    surface_b: c.surface_b.clone(),
+                    max_gap: c.max_gap,
+                    emissivity_a: c.emissivity_a.take(),
+                    emissivity_b: c.emissivity_b.take(),
+                    ..Default::default()
+                };
+                radiation.push((name.clone(), r));
+            }
+            self.add_thermal_coupling(&name, c)?;
+        }
+        for (name, r) in radiation {
+            let key = (0..=crate::tie::MAX_TIES)
+                .find_map(|i| {
+                    let suffix = if i == 0 { "_Radiation".into() } else { format!("_Radiation{i}") };
+                    let mut key = name.clone();
+                    key.truncate(crate::MAX_NAME_LEN.saturating_sub(suffix.len()));
+                    key.push_str(&suffix);
+                    (!self.thermal_couplings.contains_key(&key)).then_some(key)
+                })
+                .ok_or_else(|| Error::Limit("no available radiative coupling name".into()))?;
+            self.add_thermal_coupling(&key, r)?;
+        }
+        Ok(())
+    }
+
     /// Named gap conductivities shared by any number of interfaces.
     pub fn conductivity_tables(&self) -> &BTreeMap<String, TemperatureTable> {
         &self.conductivity_tables
@@ -101,6 +141,9 @@ impl Model {
         if c.conductance.is_none() && c.thickness.is_none() && c.emissivity_a.is_none() {
             return Err(invalid("specify conductance, a conducting layer or two emissivities"));
         }
+        if c.is_radiative() && (c.conductance.is_some() || c.thickness.is_some()) {
+            return Err(invalid("use separate conductive and radiative thermal couplings on the same pair of surfaces"));
+        }
         if !(c.max_gap.is_finite() && c.max_gap >= 0.0) {
             return Err(at(Error::Invalid("maximum gap must be finite and non-negative".into())));
         }
@@ -124,6 +167,9 @@ impl Model {
 
     pub fn replace_thermal_coupling(&mut self, name: &str, c: ThermalCoupling) -> Result<()> {
         self.check_thermal_coupling(name, &c)?;
+        if self.thermal_coupling(name).is_some_and(|old| old.is_radiative() != c.is_radiative()) {
+            return Err(Error::Invalid(format!("thermal coupling `{name}`: cannot change the heat transfer mechanism")));
+        }
         replace_existing(&mut self.thermal_couplings, "thermal coupling", name, c)
     }
 
@@ -136,6 +182,23 @@ impl Model {
 mod tests {
     use super::*;
     use crate::{Set, rename::Kind};
+
+    #[test]
+    fn combined_prototype_definitions_split_without_overwriting_names() {
+        let mut m = Model::default();
+        for name in ["A", "B"] {
+            m.add_set(name, Set { nodes: vec![1], ..Default::default() }).unwrap();
+        }
+        let c = ThermalCoupling { surface_a: "A".into(), surface_b: "B".into(), conductance: Some(4.), ..Default::default() };
+        let old = ThermalCoupling { emissivity_a: Some(0.8), emissivity_b: Some(0.6), ..c.clone() };
+        assert!(m.add_thermal_coupling("Gas", old.clone()).is_err());
+        m.load_thermal_couplings(BTreeMap::from([("Gas".into(), old), ("Gas_Radiation".into(), c.clone())])).unwrap();
+        assert_eq!(m.thermal_coupling("Gas"), Some(&c));
+        assert_eq!(m.thermal_coupling("Gas_Radiation"), Some(&c));
+        let rad = m.thermal_coupling("Gas_Radiation1").unwrap().clone();
+        assert!(rad.is_radiative() && rad.conductance.is_none());
+        assert!(m.replace_thermal_coupling("Gas", rad).is_err());
+    }
 
     #[test]
     fn shared_tables_follow_renames_and_reject_invalid_edits_or_dangling_references() {

@@ -163,12 +163,52 @@ fn layer(g: &mut Grid, table: bool, radiation: bool) {
         g.model.add_conductivity_table("Gas", TemperatureTable(vec![[300., 0.02], [500., 0.06]])).unwrap();
         c.conductivity_table = Some("Gas".into());
         c.thickness = Some(0.01);
+        g.model.replace_thermal_coupling("gap", c.clone()).unwrap();
+    } else {
+        g.model.remove_thermal_coupling("gap").unwrap();
     }
     if radiation {
-        c.emissivity_a = Some(0.8);
-        c.emissivity_b = Some(0.6);
+        g.model
+            .add_thermal_coupling(
+                "Radiation",
+                ThermalCoupling {
+                    surface_a: c.surface_a,
+                    surface_b: c.surface_b,
+                    max_gap: c.max_gap,
+                    emissivity_a: Some(0.8),
+                    emissivity_b: Some(0.6),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
     }
-    g.model.replace_thermal_coupling("gap", c).unwrap();
+}
+
+#[test]
+fn parallel_objects_share_one_overlap_and_honor_both_gap_limits() {
+    let mut g = slabs(ElementKind::Hex8, 3, 0., None);
+    hold(&mut g, 1., 425., "left");
+    hold(&mut g, 2., 375., "right");
+    let mut r = ThermalCoupling {
+        surface_a: "B".into(),
+        surface_b: "A".into(),
+        max_gap: 0.01,
+        emissivity_a: Some(0.6),
+        emissivity_b: Some(0.8),
+        ..Default::default()
+    };
+    g.model.add_thermal_coupling("Radiation", r.clone()).unwrap();
+    let out = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    assert_eq!(out.transfers.len(), 1);
+    let f = &out.transfers[0];
+    assert_eq!(f.name, "gap");
+    assert_eq!(f.radiative_coupling.as_deref(), Some("Radiation"));
+    assert!((f.power - 200. - radiated(425., 375.)).abs() < 1e-8);
+    r.max_gap = 0.;
+    g.model.replace_thermal_coupling("Radiation", r).unwrap();
+    assert!(solve_heat(&g.model, None, &Limits::default()).unwrap_err().to_string().contains("maximum gap"));
+    g.model.remove_thermal_coupling("Radiation").unwrap();
+    assert!((solve_heat(&g.model, None, &Limits::default()).unwrap().transfers[0].power - 200.).abs() < 1e-8);
 }
 
 #[test]
