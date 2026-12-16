@@ -2,7 +2,9 @@
 
 `solve.heat` computes steady or transient heat conduction in solid elements: temperatures, heat
 flux and the heat flow at prescribed temperatures, under surface fluxes, convection, radiation to
-the surroundings and internal heat sources. A coupled temperature–displacement step solves the steady conduction and then the
+the surroundings and internal heat sources. [Thermal couplings](#heat-transfer-across-a-gap)
+transfer heat between independently meshed solids by conduction, radiation or both.
+The gap needs no volume elements. A coupled temperature–displacement step solves the steady conduction and then the
 static equilibrium of the thermal strains it causes; a static step can also take temperatures
 directly as loads. Conduction uses the Galerkin form with the solid elements' shape functions and
 the generalized trapezoidal method in time; thermal strain enters every solid, 2D and truss
@@ -14,7 +16,8 @@ element as an equivalent load.
 | **Step procedure** | `{"type": "heat_transfer", "transient"}`; `{"type": "coupled_temperature_displacement"}`; temperature loads in `static`, `buckle`, `nonlinear_static` and `explicit_dynamic` steps |
 | **Solver** | `crates/solver` (CPU, f64), sparse Cholesky |
 | **Method** | Galerkin conduction (Zienkiewicz, Taylor & Zhu 2013, §3.2 and ch. 7; Hughes 2000, ch. 1, §8.1); generalized trapezoidal integration (Hughes 2000, §8.2); radiation by Newton's method (Incropera et al. 2011, §1.2.3 and §12.6 for the gray surface to large surroundings) |
-| **Verified by** | `tie-heat-series`, `tie-heat-series-quadratic`, `radiation-plate`, `radiation-lumped-cube`, `j2-heated-bar`, `nl-thermal-expansion`; `crates/solver/tests/thermal.rs`, `quadratic_ties.rs`, `radiation.rs`, `plane.rs` (thermal), `hybrid.rs` (thermal); `nafems-le11` pending |
+| **Gap exchange** | `interaction.thermal`, `interaction.thermal.radiative`, `model.conductivity_table.create`, `model.conductivity_table.generate`. Layer conductivity uses Picard updates. The radiation correction uses a symmetric slope and the residual uses the fourth-power flux. |
+| **Verified by** | [`thermal-gap`](../../../tests/oracle/thermal-gap/), `tie-heat-series`, `tie-heat-series-quadratic`, `radiation-plate`, `radiation-lumped-cube`, `j2-heated-bar`, `nl-thermal-expansion`; `crates/solver/tests/thermal.rs`, `thermal_coupling.rs`, `quadratic_ties.rs`, `radiation.rs`, `plane.rs` (thermal), `hybrid.rs` (thermal); `nafems-le11` pending |
 
 ## Synopsis
 
@@ -250,7 +253,18 @@ For a massless layer, choose **λ/e** under **Conductance law**.
   on the local mean temperature and is evaluated during the solve.
 
 Only the visible physical inputs are submitted. Existing layers with an
-explicit thickness reopen in **User defined** mode.
+explicit thickness reopen in **User defined** mode. In scripts, choose
+`law` and provide the inputs for that row. The three examples below assume
+SI display units and a measured gap of 2 mm.
+
+| Conductance law | Command parameters | Conductive coefficient |
+| --- | --- | --- |
+| Direct | `"law":"direct","conductance":4` | 4 W/(m²·K) |
+| Layer from geometry | `"law":"layer","thickness_mode":"geometry","conductivity":0.04` | 20 W/(m²·K) |
+| User-defined layer | `"law":"layer","thickness_mode":"manual","thickness":0.02,"conductivity":0.04` | 2 W/(m²·K) |
+
+For either layer, replace `"conductivity":0.04` with
+`"conductivity_mode":"table","conductivity_table":"Gas"` to reference the table below.
 
 Use **Interactions → Thermal Couplings → Conductivity Table** to enter 2–256
 [temperature, conductivity] rows in display units. Temperatures must strictly
@@ -259,7 +273,7 @@ and holds the first or last value outside the table. Every coupling that names
 the table shares it. Editing its points invalidates the dependent results.
 Renaming updates the references. Remove those references before deleting the table.
 
-The **Constraints** drop-down’s **Generate Conductivity Table** samples a formula on an evenly
+Use **Interactions → Constraints → Generate Conductivity Table** to sample a formula on an evenly
 spaced temperature interval. The limits follow the display units. Within the
 formula, T always means kelvin and the output is always W/(m·K). Use decimal or
 scientific numbers, T, parentheses, +, − (typed as `-`), *, /, ^, exp, ln and
@@ -319,6 +333,30 @@ solve. Convergence is checked against the actual flux in every free equation
 using the same residual and round-off criteria as ambient radiation. In a
 transient solve both endpoints contribute with the step's θ weights.
 Exhausting the iteration limit returns an error.
+
+### Check a combined interface
+
+The [thermal gap example](../../../tests/oracle/thermal-gap/recipe.json) has a 1 m² interface,
+a 10 mm gap and different meshes on each side. Run it from the repository root.
+
+```sh
+cargo run -p fieldcraft-cli -- run tests/oracle/thermal-gap/recipe.json
+cargo run -p fieldcraft-testkit --bin oracle -- --case thermal-gap --no-write
+```
+
+The first command runs the model. The second checks all five quantities against
+the [analytical values](../../../tests/oracle/thermal-gap/expected.json).
+Only the outer slab faces have prescribed temperatures. The interface temperatures
+are 425 K and 375 K, giving a mean of 400 K and λ = 0.04 W/(m·K).
+Conduction transfers 200 W and radiation adds 380.162 W. In **Results**, read
+the total of 580.162 W under **Internal transfer A → B**. Either slab sees
+this power with the opposite sign to the other, so it cancels in the assembly balance.
+
+If you replace a prescribed temperature with a surface heat flux, include the
+load in the step's **Active in step** selection. Keep a thermal anchor for a
+steady solve. For a uniform flux over area A, the applied power is the flux
+in W/m² multiplied by A in m². Check the applied power in `heat_flows.loads`
+before interpreting the temperature contours.
 
 ## Algorithm
 
@@ -508,6 +546,10 @@ clamps the legend at 100 MPa (deformation scale 173).
 | File | Contents |
 |---|---|
 | `crates/engine/src/cmd/solve.rs` | `HEAT` spec, `run_heat`; `run_static` for coupled steps |
+| `crates/model/src/thermal_coupling.rs` | Surface pairs, shared conductivity tables and validation |
+| `crates/engine/src/cmd/contact.rs`, `crates/engine/src/cmd/conductivity.rs` | Coupling commands, table editing and formula sampling |
+| `crates/ui-egui/src/thermal_form.rs` | Active inputs and previews in display units |
+| `crates/solver/src/heat/interface.rs` | Gap measurement, overlap integration, nonlinear fluxes and signed transfers |
 | `crates/solver/src/heat.rs` | `HeatMesh`, `solve_heat`, `run` (steady and θ-method), `temperatures_at`, `fluxes`, `load_flows`, `MAX_TEMPERATURE_VALUES` |
 | `crates/fem/src/heat.rs` | `Conduction` (conductivity, capacity, source, flux), `face_weights`, `face_film`, `HEAT_DOFS` |
 | `crates/solver/src/analysis.rs` | `static_on`: the coupled step's temperatures and thermal loads |
