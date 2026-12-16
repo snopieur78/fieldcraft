@@ -1,0 +1,92 @@
+{
+ "title": "Conduction and gray-body radiation in parallel across an unmeshed gap",
+ "kind": "theory",
+ "source": "Composite wall and diffuse gray parallel plates (Bergman et al., Fundamentals of Heat and Mass Transfer, 7th ed., chs. 3 and 13). Choose interface temperatures 425 and 375 K. At 400 K the linear conductivity is 0.04 W/(m K). The 0.01 m layer conducts 200 W over 1 m². Radiation adds σ (425⁴ − 375⁴)/(1/0.8 + 1/0.6 − 1) W. For their sum P, the exterior temperatures are 425 + 0.1 P and 375 − 0.05 P K. Independent 2 × 2 and 3 × 3 face meshes share no nodes",
+ "quantities": [
+  {
+   "id": "hot",
+   "quantity": "Hot interface temperature (K)",
+   "measure": {
+    "command": "solve.probe",
+    "params": {
+     "step": "Heat",
+     "at": [
+      [
+       0,
+       0,
+       0.1
+      ]
+     ]
+    },
+    "pointer": "/nodes/0/temperature"
+   },
+   "value": 425,
+   "tolerance": {
+    "relative": 1e-9
+   },
+   "reason": "Linear temperature within each slab and uniform flux across the gap are exact in this mesh. Allow nonlinear residual and round-off."
+  },
+  {
+   "id": "cold",
+   "quantity": "Cold interface temperature (K)",
+   "measure": {
+    "command": "solve.probe",
+    "params": {
+     "step": "Heat",
+     "at": [
+      [
+       0,
+       0,
+       0.11
+      ]
+     ]
+    },
+    "pointer": "/nodes/0/temperature"
+   },
+   "value": 375,
+   "tolerance": {
+    "relative": 1e-9
+   },
+   "reason": "Linear temperature within each slab and uniform flux across the gap are exact in this mesh. Allow nonlinear residual and round-off."
+  },
+  {
+   "id": "conductive_power",
+   "quantity": "Conduction A to B (W)",
+   "measure": {
+    "from": "heat",
+    "pointer": "/heat_flows/transfers/0/conductive_power"
+   },
+   "value": 200,
+   "tolerance": {
+    "relative": 1e-9
+   },
+   "reason": "Linear temperature within each slab and uniform flux across the gap are exact in this mesh. Allow nonlinear residual and round-off."
+  },
+  {
+   "id": "radiative_power",
+   "quantity": "Radiation A to B (W)",
+   "measure": {
+    "from": "heat",
+    "pointer": "/heat_flows/transfers/0/radiative_power"
+   },
+   "value": 380.1616240912173,
+   "tolerance": {
+    "relative": 1e-9
+   },
+   "reason": "Linear temperature within each slab and uniform flux across the gap are exact in this mesh. Allow nonlinear residual and round-off."
+  },
+  {
+   "id": "power_a_to_b",
+   "quantity": "Total power A to B (W)",
+   "measure": {
+    "from": "heat",
+    "pointer": "/heat_flows/transfers/0/power_a_to_b"
+   },
+   "value": 580.1616240912173,
+   "tolerance": {
+    "relative": 1e-9
+   },
+   "reason": "Linear temperature within each slab and uniform flux across the gap are exact in this mesh. Allow nonlinear residual and round-off."
+  }
+ ]
+}

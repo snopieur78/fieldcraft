@@ -1,0 +1,25 @@
+{
+  "note": "FieldCraft's accepted results for this case, written by `cargo xtask oracle --bless`. A result outside its band fails CI.",
+  "values": {
+    "cold": {
+      "band": 3.7500000000032516e-7,
+      "value": 375.00000000032514
+    },
+    "conductive_power": {
+      "band": 2.0000000000000002e-7,
+      "value": 199.99999999593433
+    },
+    "hot": {
+      "band": 4.25e-7,
+      "value": 424.9999999993498
+    },
+    "power_a_to_b": {
+      "band": 5.801616240912173e-7,
+      "value": 580.1616240792126
+    },
+    "radiative_power": {
+      "band": 3.801616240912173e-7,
+      "value": 380.1616240832783
+    }
+  }
+}
