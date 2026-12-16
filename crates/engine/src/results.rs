@@ -1576,9 +1576,29 @@ pub fn heat_flows(h: &HeatResult, display: &DisplaySystem) -> Value {
     let applied: f64 = h.loads.iter().map(|l| l.heat).sum();
     let mut flows = json!({"loads": loads, "reactions": power(h.reaction_total), "imbalance": power(applied + h.reaction_total)});
     if !h.transfers.is_empty() {
-        flows["transfers"]=Value::Array(h.transfers.iter().map(|v|json!({
-            "name":v.name,"surface_a":v.surface_a,"surface_b":v.surface_b,"area":shown(Quantity::Area,v.area,display),"power_a_to_b":power(v.power)
-        })).collect());
+        let coefficient = |h| shown(Quantity::HeatTransferCoefficient, h, display);
+        flows["transfers"] = Value::Array(
+            h.transfers
+                .iter()
+                .map(|v| {
+                    let mut row = json!({
+                        "name":v.name,"surface_a":v.surface_a,"surface_b":v.surface_b,
+                        "area":shown(Quantity::Area,v.area,display),"power_a_to_b":power(v.power)
+                    });
+                    if let Some(r) = &v.radiative_coupling {
+                        row["radiative_coupling"] = json!(r);
+                    }
+                    if let Some(c) = v.components {
+                        row["conductive_power"] = json!(power(c.conduction));
+                        row["radiative_power"] = json!(power(c.radiation));
+                        row["h_cond"] = json!(coefficient(c.h_cond));
+                        row["h_rad"] = json!(coefficient(c.h_rad));
+                        row["h_total"] = json!(coefficient(c.h_cond + c.h_rad));
+                    }
+                    row
+                })
+                .collect(),
+        );
     }
     if let Some(b) = h.last_increment {
         flows["last_increment"] = json!({

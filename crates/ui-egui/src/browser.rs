@@ -74,6 +74,9 @@ pub enum Def {
     Tie,
     /// Two independent thermal surfaces with a finite interface resistance.
     ThermalCoupling,
+    RadiativeThermalCoupling,
+    /// A named temperature-dependent conductivity shared by thermal couplings.
+    ConductivityTable,
     /// Two bodies held to each other where faces touch (`interaction.bond`).
     Bond,
     FluidDomain,
@@ -110,7 +113,7 @@ pub enum Def {
 }
 
 impl Def {
-    pub const ALL: [Def; 28] = [
+    pub const ALL: [Def; 30] = [
         Def::Set,
         Def::Material,
         Def::Section,
@@ -122,6 +125,8 @@ impl Def {
         Def::Contact,
         Def::Tie,
         Def::ThermalCoupling,
+        Def::RadiativeThermalCoupling,
+        Def::ConductivityTable,
         Def::Bond,
         Def::FluidDomain,
         Def::FluidRegion,
@@ -155,7 +160,8 @@ impl Def {
             Def::Coupling => "coupling",
             Def::Contact => "contact",
             Def::Tie => "tie",
-            Def::ThermalCoupling => "thermal_coupling",
+            Def::ThermalCoupling | Def::RadiativeThermalCoupling => "thermal_coupling",
+            Def::ConductivityTable => "conductivity_table",
             Def::Bond => "bond",
             Def::FluidDomain => "fluid_domain",
             Def::FluidRegion => return None,
@@ -188,6 +194,8 @@ impl Def {
             Def::Tie => Definition::Tie,
             Def::Step => Definition::Step,
             Def::ThermalCoupling
+            | Def::RadiativeThermalCoupling
+            | Def::ConductivityTable
             | Def::Bond
             | Def::Set
             | Def::Material
@@ -225,6 +233,8 @@ impl Def {
             Def::Contact => Collection::Contact,
             Def::Tie => Collection::Tie,
             Def::ThermalCoupling => Collection::ThermalCoupling,
+            Def::RadiativeThermalCoupling => Collection::RadiativeThermalCoupling,
+            Def::ConductivityTable => Collection::ConductivityTable,
             Def::Bond => Collection::Bond,
             Def::FluidDomain => Collection::FluidDomain,
             Def::FluidRegion => Collection::FluidRegion,
@@ -260,6 +270,8 @@ impl Def {
             Def::Contact => "contact",
             Def::Tie => "tie",
             Def::ThermalCoupling => "thermal_coupling",
+            Def::RadiativeThermalCoupling => "radiative_thermal_coupling",
+            Def::ConductivityTable => "conductivity_table",
             Def::Bond => "bond",
             Def::FluidDomain => "fluid_domain",
             Def::FluidRegion => "fluid_region",
@@ -292,7 +304,9 @@ impl Def {
             Def::Coupling => "Coupling",
             Def::Contact => "Contact",
             Def::Tie => "Tie",
-            Def::ThermalCoupling => "Thermal coupling",
+            Def::ThermalCoupling => "Conductive thermal coupling",
+            Def::RadiativeThermalCoupling => "Radiative thermal coupling",
+            Def::ConductivityTable => "Conductivity table",
             Def::Bond => "Bond",
             Def::FluidDomain => "Fluid Domain",
             Def::FluidRegion => "Fluid Region",
@@ -327,6 +341,8 @@ impl Def {
             Def::Contact => "interaction.contact.pair",
             Def::Tie => "interaction.tie",
             Def::ThermalCoupling => "interaction.thermal",
+            Def::RadiativeThermalCoupling => "interaction.thermal.radiative",
+            Def::ConductivityTable => "model.conductivity_table.create",
             Def::Bond => "interaction.bond",
             Def::FluidDomain => "model.fluid_domain.create",
             // The region commands are listed under the fluid domain entry (no icon of their own).
@@ -373,8 +389,8 @@ impl Def {
             (Def::Contact, "create") => "interaction.contact.pair".into(),
             (Def::Contact, _) => format!("interaction.contact.{verb}"),
             (Def::Tie, "create") => "interaction.tie".into(),
-            (Def::ThermalCoupling, "create") => "interaction.thermal".into(),
-            (Def::ThermalCoupling, _) => format!("interaction.thermal.{verb}"),
+            (Def::ThermalCoupling | Def::RadiativeThermalCoupling, "create") => self.icon().into(),
+            (Def::ThermalCoupling | Def::RadiativeThermalCoupling, _) => format!("{}.{verb}", self.icon()),
             (Def::Bond, "create") => "interaction.bond".into(),
             (Def::Tie, _) => format!("interaction.tie.{verb}"),
             (Def::Bond, _) => format!("interaction.bond.{verb}"),
@@ -455,6 +471,7 @@ impl Def {
         match self {
             Def::Set => m.set_users(name),
             Def::Material => m.material_users(name),
+            Def::ConductivityTable => m.conductivity_table_users(name),
             Def::BoundaryCondition => m.boundary_condition_users(name),
             Def::Load => m.load_users(name),
             Def::ReferencePoint => m.reference_point_users(name),
@@ -467,6 +484,7 @@ impl Def {
             | Def::Contact
             | Def::Tie
             | Def::ThermalCoupling
+            | Def::RadiativeThermalCoupling
             | Def::Bond
             | Def::Partition
             | Def::Mass
@@ -497,7 +515,10 @@ impl Def {
             Def::Coupling => m.couplings().len(),
             Def::Contact => m.contacts().len(),
             Def::Tie => m.ties().len(),
-            Def::ThermalCoupling => m.thermal_couplings().len(),
+            Def::ThermalCoupling | Def::RadiativeThermalCoupling => {
+                m.thermal_couplings().values().filter(|c| c.is_radiative() == (self == Def::RadiativeThermalCoupling)).count()
+            }
+            Def::ConductivityTable => m.conductivity_tables().len(),
             Def::Bond => m.bonds().len(),
             Def::FluidDomain => m.fluid_domains().len(),
             Def::FluidRegion => m.fluid_regions().len(),
@@ -531,7 +552,10 @@ impl Def {
             Def::Coupling => m.couplings().contains_key(name),
             Def::Contact => m.contacts().contains_key(name),
             Def::Tie => m.tie(name).is_some(),
-            Def::ThermalCoupling => m.thermal_coupling(name).is_some(),
+            Def::ThermalCoupling | Def::RadiativeThermalCoupling => {
+                m.thermal_coupling(name).is_some_and(|c| c.is_radiative() == (self == Def::RadiativeThermalCoupling))
+            }
+            Def::ConductivityTable => m.conductivity_tables().contains_key(name),
             Def::Bond => m.bond(name).is_some(),
             Def::FluidDomain => m.fluid_domain(name).is_some(),
             Def::FluidRegion => m.fluid_region(name).is_some(),
@@ -565,7 +589,13 @@ impl Def {
             Def::Coupling => m.couplings().keys().cloned().collect(),
             Def::Contact => m.contacts().keys().cloned().collect(),
             Def::Tie => m.ties().keys().cloned().collect(),
-            Def::ThermalCoupling => m.thermal_couplings().keys().cloned().collect(),
+            Def::ThermalCoupling | Def::RadiativeThermalCoupling => m
+                .thermal_couplings()
+                .iter()
+                .filter(|(_, c)| c.is_radiative() == (self == Def::RadiativeThermalCoupling))
+                .map(|(n, _)| n.clone())
+                .collect(),
+            Def::ConductivityTable => m.conductivity_tables().keys().cloned().collect(),
             Def::Bond => m.bonds().keys().cloned().collect(),
             Def::FluidDomain => m.fluid_domains().keys().cloned().collect(),
             Def::FluidRegion => m.fluid_regions().keys().cloned().collect(),
@@ -612,7 +642,8 @@ pub fn definition_exists(m: &Model, kind: Def, name: &str) -> bool {
         Def::Coupling => m.couplings().contains_key(name),
         Def::Contact => m.contacts().contains_key(name),
         Def::Tie => m.tie(name).is_some(),
-        Def::ThermalCoupling => m.thermal_coupling(name).is_some(),
+        Def::ThermalCoupling | Def::RadiativeThermalCoupling => kind.exists(m, name),
+        Def::ConductivityTable => m.conductivity_tables().contains_key(name),
         Def::Bond => m.bond(name).is_some(),
         Def::FluidDomain => m.fluid_domain(name).is_some(),
         Def::FluidRegion => m.fluid_region(name).is_some(),
@@ -665,7 +696,10 @@ pub fn definition(m: &Model, kind: Def, name: &str) -> Option<Value> {
         Def::Coupling => serde_json::to_value(m.couplings().get(name)?),
         Def::Contact => serde_json::to_value(m.contacts().get(name)?),
         Def::Tie => serde_json::to_value(m.tie(name)?),
-        Def::ThermalCoupling => serde_json::to_value(m.thermal_coupling(name)?),
+        Def::ThermalCoupling | Def::RadiativeThermalCoupling => {
+            serde_json::to_value(m.thermal_coupling(name).filter(|c| c.is_radiative() == (kind == Def::RadiativeThermalCoupling))?)
+        }
+        Def::ConductivityTable => Ok(json!({"points":m.conductivity_tables().get(name)?})),
         Def::Bond => serde_json::to_value(m.bond(name)?),
         Def::FluidDomain => serde_json::to_value(m.fluid_domain(name)?),
         Def::FluidRegion => serde_json::to_value(m.fluid_region(name)?),
@@ -1257,7 +1291,19 @@ const GROUPS: [(&str, &str, &[Def]); 7] = [
     (
         "interactions",
         "Interactions",
-        &[Def::ReferencePoint, Def::Coupling, Def::Contact, Def::Tie, Def::ThermalCoupling, Def::Bond, Def::Spring, Def::Connector, Def::Mass],
+        &[
+            Def::ReferencePoint,
+            Def::Coupling,
+            Def::Contact,
+            Def::Tie,
+            Def::ThermalCoupling,
+            Def::RadiativeThermalCoupling,
+            Def::ConductivityTable,
+            Def::Bond,
+            Def::Spring,
+            Def::Connector,
+            Def::Mass,
+        ],
     ),
     ("fluids", "Fluid Domains", &[Def::FluidDomain, Def::FluidRegion]),
 ];
@@ -2149,6 +2195,48 @@ pub(crate) mod tests {
         assert_eq!(Def::Tie.names(&app.session.model), ["glue"]);
         assert_eq!(Def::Tie.edit(&app.session.model, "glue", app.session.units()).map(|(c, _)| c).as_deref(), Some("interaction.tie.edit"));
         assert!(crate::describe::rows(&app.session.model, Def::Tie, "glue", app.session.units()).is_some_and(|r| !r.is_empty()));
+    }
+
+    #[test]
+    fn conductivity_table_round_trips_the_edit_form_in_display_units() {
+        let mut app = ModelApp::new(Session::default());
+        app.run("model.units", json!({"system":"m-kg-s-N-Pa","temperature":"°C"})).unwrap();
+        app.run("model.conductivity_table.generate", json!({"name":"Gas","formula":"T/10000","start":0.,"end":100.,"count":3})).unwrap();
+        let def = Def::ConductivityTable;
+        let (cmd, p) = def.edit(&app.session.model, "Gas", app.session.units()).unwrap();
+        assert_eq!(cmd, "model.conductivity_table.edit");
+        assert_eq!(def.names(&app.session.model), ["Gas"]);
+        let mid = &p["points"][1];
+        assert!((mid[0].as_f64().unwrap() - 50.).abs() < 1e-10, "{p}");
+        assert!((mid[1].as_f64().unwrap() - 0.032315).abs() < 1e-10, "{p}");
+        app.open_form(&cmd, p);
+        app.run_dialog().unwrap();
+        let table = &app.session.model.conductivity_tables()["Gas"];
+        assert!((table.value(323.15) - 0.032315).abs() < 1e-10);
+    }
+
+    #[test]
+    fn conductive_and_radiative_objects_have_distinct_editors() {
+        let mut app = ModelApp::new(Session::default());
+        app.run_script(&fieldcraft_engine::sample::cantilever_mesh()).unwrap();
+        let sets = Def::Set.names(&app.session.model);
+        app.run("interaction.thermal", json!({"name":"Gas","surface_a":sets[0],"surface_b":sets[1],"conductance":4})).unwrap();
+        app.run("interaction.thermal.radiative", json!({"name":"IR","surface_a":sets[0],"surface_b":sets[1],"emissivity_a":0.8,"emissivity_b":0.6}))
+            .unwrap();
+        let m = &app.session.model;
+        for (def, name, other, field, absent) in [
+            (Def::ThermalCoupling, "Gas", "IR", "conductance", "emissivity_a"),
+            (Def::RadiativeThermalCoupling, "IR", "Gas", "emissivity_a", "conductance"),
+        ] {
+            assert_eq!(def.names(m), [name]);
+            assert_eq!(def.count(m), 1);
+            assert_eq!(app.session.names(def.collection()), [name]);
+            assert!(def.edit(m, other, app.session.units()).is_none());
+            let (id, params) = def.edit(m, name, app.session.units()).unwrap();
+            let fields = fieldcraft_engine::find_command(&id).unwrap().form.unwrap();
+            assert!(params[field].is_number() && fields.iter().any(|f| f.key == field));
+            assert!(params.get(absent).is_none() && fields.iter().all(|f| f.key != absent));
+        }
     }
 
     #[test]

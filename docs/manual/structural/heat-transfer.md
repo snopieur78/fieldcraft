@@ -113,8 +113,8 @@ r(T) = ∫ N ε σ (T⁴ − T_amb⁴) dA,   J(T) = ∂r/∂T = ∫ N Nᵀ 4 ε 
 with T = Σ N T_j at the face's points (the consistent form of the film; a point below 0 K is
 taken as 0 K) and σ = 5.670374419 × 10⁻⁸ W/(m²·K⁴) (the model is SI, so it applies as it is). The
 temperatures are absolute: the model stores kelvin whatever the display shows. The surface is
-gray and sees only the surroundings, a large enclosure at T_amb: radiation between the model's
-own surfaces (view factors) is not modelled. The term is nonlinear, so each solve is Newton's
+gray and sees the surroundings at T_amb. For two surfaces in the model use a
+[thermal coupling](#heat-transfer-across-a-gap). The ambient term is nonlinear, so each solve is Newton's
 method, K T + r(T) = f linearised about the last iterate Tᵏ:
 
 ```text
@@ -198,12 +198,13 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
 
 ![Coupled temperature–displacement step](../../media/manual/structural-heat-transfer-2.svg)
 
-## Constant conductance between surfaces
+## Heat transfer across a gap
 
-Open **Interactions → Constraints → Thermal Coupling**. Choose two face sets on
-separately meshed solids, enter a positive conductance per area and set the maximum
-normal gap. The browser lists the coupling under Interactions for editing, renaming
-and removal. This example uses the metre–kilogram–second system.
+Open **Interactions → Constraints → Conductive Thermal Coupling** or
+**Radiative Thermal Coupling**. Choose two face sets on
+separately meshed solids. Set **Maximum gap** to cover the separation along the
+normal. The browser lists the coupling under Interactions for editing, renaming
+and removal. This example uses a fixed conductance in the metre–kilogram–second system.
 
 ```json
 {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","conductance":4,"max_gap":0.01}}
@@ -211,7 +212,8 @@ and removal. This example uses the metre–kilogram–second system.
 
 The coupling applies to every heat solve, including the thermal part of a coupled
 step. Use `interaction.thermal.edit` with the full definition to change it or
-`interaction.thermal.delete` with its name to remove it. The two sides retain
+`interaction.thermal.delete` with its name to remove it. For radiation the equivalent commands are
+`interaction.thermal.radiative.edit` and `interaction.thermal.radiative.delete`. The two sides retain
 independent temperatures. At each point, power per area from A to B equals
 h (T_A − T_B). A 1 m² interface held at 573.15 K and 323.15 K with h = 4 W/(m² K)
 transfers 1 000 W. A loses 1 000 W and B gains 1 000 W. The gap limits pairing
@@ -220,11 +222,86 @@ and does not rescale h. Its default of zero is for coincident faces with distinc
 Each side must be planar, with consistently oriented linear triangles or
 quadrilaterals. Their outward normals must oppose each other and their projections
 must coincide fully. Different mesh densities are allowed. The solver rejects
-overlapping faces on one side, reused faces, faces already in a tie and shared nodes.
+overlapping faces on one side, a repeated mechanism, faces already in a tie and shared nodes.
 It integrates both shape functions on each overlap and adds ∫ h bᵀ b dA to K,
 where b = [N_A, −N_B]. This symmetric term vanishes for equal temperatures.
 At steady state at least one thermal boundary must anchor each connected group.
 Deck export refuses steps that require this coupling.
+
+### Conducting layers and shared conductivity tables
+
+For a massless layer, clear **Direct conductance**, enter **Layer thickness**
+and choose either a constant λ or a **λ(T) table**. The physical thickness e
+in λ/e is independent of the maximum gap. For instance, a thin film can
+represent a resistance between coincident but independently meshed faces.
+
+Use **Interactions → Constraints → Conductivity Table** to enter 2–256
+[temperature, conductivity] rows in display units. Temperatures must strictly
+increase and conductivity must be positive. The solver interpolates linearly
+and holds the first or last value outside the table. Every coupling that names
+the table shares it. Editing its points invalidates the dependent results.
+Renaming updates the references. Remove those references before deleting the table.
+
+The drop-down's **Generate Conductivity Table** samples a formula on an evenly
+spaced temperature interval. The limits follow the display units. Within the
+formula, T always means kelvin and the output is always W/(m·K). Use decimal or
+scientific numbers, T, parentheses, +, − (typed as `-`), *, /, ^, exp, ln and
+sqrt. Multiplication must be explicit. Powers associate to the right. The model
+stores editable samples. The solver interpolates these samples, so use enough
+points for a curved law. These two alternatives give the same illustrative
+linear table. Choose one and substitute measured values for a real gas.
+
+```json
+{"command":"model.conductivity_table.create","params":{"name":"Gas","points":[[300,0.02],[400,0.04],[500,0.06]]}}
+```
+
+```json
+{"command":"model.conductivity_table.generate","params":{"name":"Gas","start":300,"end":500,"count":3,"formula":"0.02 + 0.0002*(T-300)"}}
+```
+
+### Parallel plates and combined exchange
+
+Create a **Radiative Thermal Coupling** and enter **both** emissivities in (0, 1].
+For a vacuum, use this object alone. For parallel paths create a separate
+**Conductive Thermal Coupling** on the same two named face sets. Give each
+object a distinct name. Each can be edited, renamed or removed independently.
+An ambient radiation load on the same faces adds a separate heat sink.
+
+```json
+[
+  {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","max_gap":0.01,"thickness":0.01,"conductivity_table":"Gas"}},
+  {"command":"interaction.thermal.radiative","params":{"name":"Infrared","surface_a":"HotFace","surface_b":"ColdFace","max_gap":0.01,"emissivity_a":0.8,"emissivity_b":0.6}}
+]
+```
+
+Each pair accepts one object per mechanism. Both maximum gap limits must
+cover the separation. The order of the sets may be reversed. The common
+result uses the conductive object's A → B orientation and reports both
+names, the component powers and the total over a single overlap. Reusing
+faces in other pairs, aliases or ties is rejected.
+
+At each overlap quadrature point, the two shape functions interpolate T_A
+and T_B in kelvin. The large parallel diffuse-gray plates have a unit view
+factor and a nonparticipating medium between them (Bergman et al.,
+*Fundamentals of Heat and Mass Transfer*, 7th ed., chs. 3 and 13).
+
+```text
+T_m   = (T_A + T_B) / 2
+h_cond = λ(T_m) / e                  or the direct conductance
+ε_eff = 1 / (1/ε_A + 1/ε_B − 1)
+h_rad = ε_eff σ (T_A + T_B) (T_A² + T_B²)
+q_AB  = (h_cond + h_rad) (T_A − T_B)
+```
+
+The factored expression stays defined at equal temperatures. Each contribution
+enters the two bodies with opposite signs. The iteration freezes λ at the
+current mean (Picard). The two partial derivatives of the radiative flux
+have different magnitudes, 4 ε_eff σ T_A³ and 4 ε_eff σ T_B³. Their maximum
+gives a symmetric conductance for the correction, preserving the Cholesky
+solve. Convergence is checked against the actual flux in every free equation
+using the same residual and round-off criteria as ambient radiation. In a
+transient solve both endpoints contribute with the step's θ weights.
+Exhausting the iteration limit returns an error.
 
 ## Algorithm
 
@@ -277,6 +354,10 @@ A coupled step runs steps 2–6 (steady) inside `solve.static` and then the
 The results panel lists internal transfers separately. Each `transfers` entry gives the
 coupling name, both surface names, the overlap area and signed `power_a_to_b` at
 the end of the step. Internal transfers contribute zero net external power.
+For nonlinear couplings, `conductive_power` and `radiative_power` give the
+two signed contributions. `h_cond`, `h_rad` and `h_total` are area averages.
+For nonuniform temperatures use the integrated powers directly. A product
+of averages generally gives a different answer.
 
 In transient heat, `last_increment` gives the duration, θ, weighted external power
 `supplied`, storage rate `stored` and the energy change `energy` over **that increment**.
@@ -391,11 +472,12 @@ clamps the legend at 100 MPa (deformation scale 173).
   transfer and coupled steps.
 - Shells and beams take no thermal strain (a warning says so in static steps).
 - Coupled steps are steady and one way; transient coupled analysis is not implemented.
-- Radiation goes to the surroundings only: faces do not exchange radiation with each other (no
-  view factors, no enclosures), surfaces are gray and the emissivity is constant.
+- Radiation supports an ambient load and pairs of parallel diffuse-gray surfaces
+  with constant emissivities and unit view factor. There is no enclosure solver,
+  visibility calculation or participating gas model.
 - Properties are constant in temperature unless the material has `temperature_dependent` tables
   (conductivity tables are isotropic). Ties are perfect conductors. Thermal couplings
-  have constant conductance independent of contact pressure and motion. Conductivity
+  use prescribed layer properties independent of contact pressure and motion. Conductivity
   follows the global axes only.
 - Transient steps use fixed, equal increments (at most 100 000).
 - Ties in heat transfer take linear and quadratic solid faces (tet4, tet10, wedge6, hex8, hex20,
@@ -421,6 +503,9 @@ Verification of conductance and non-matching meshes is in
 `crates/solver/tests/thermal_coupling.rs`. For two 0.1 m slabs of unit area and
 unit conductivity, the thermal resistance is 0.1 + 1/4 + 0.1 K/W. A 250 K
 difference between the **outer** faces gives 555.556 W through each slab.
+The [thermal gap oracle](../../../tests/oracle/thermal-gap/) uses two different
+slab conductivities. The freely solved interface temperatures are 425 and 375 K.
+Conduction transfers 200 W and radiation transfers 380.162 W across 1 m².
 
 ## References
 

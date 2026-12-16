@@ -1540,6 +1540,15 @@ fn heat_flows(ui: &mut egui::Ui, flows: &Value, units: &fieldcraft_model::Displa
             );
             row(ui, &label, transfer["power_a_to_b"].as_f64());
             row(ui, &titled("Overlap area", unit_of(Quantity::Area, units).as_deref()), transfer["area"].as_f64());
+            if transfer["h_total"].is_number() {
+                row(ui, "Conduction", transfer["conductive_power"].as_f64());
+                let radiation = transfer["radiative_coupling"].as_str().map(|n| format!("Radiation · {n}"));
+                row(ui, radiation.as_deref().unwrap_or("Radiation"), transfer["radiative_power"].as_f64());
+                kit::text(ui, &titled("Mean h", unit_of(Quantity::HeatTransferCoefficient, units).as_deref()), kit::Text::Cell);
+                row(ui, "Conductive", transfer["h_cond"].as_f64());
+                row(ui, "Radiative", transfer["h_rad"].as_f64());
+                row(ui, "Total", transfer["h_total"].as_f64());
+            }
         }
     }
 }

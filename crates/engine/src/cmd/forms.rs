@@ -1947,6 +1947,7 @@ pub const RENAME: &[Field] = &[
             ("contact", "Contact"),
             ("tie", "Tie"),
             ("thermal_coupling", "Thermal coupling"),
+            ("conductivity_table", "Conductivity table"),
             ("point_mass", "Point mass"),
             ("spring", "Spring"),
             ("connector", "Connector"),
@@ -2135,17 +2136,53 @@ const SIDE_A: Field = reference("surface_a", "Surface A", C::Set).help("Face set
 const SIDE_B: Field =
     reference("surface_b", "Surface B", C::Set).help("Opposing face set. Both planes must be fully covered, with separate nodes.").req();
 const CONDUCTANCE: Field =
-    positive("conductance", "Conductance per area", D::FilmCoefficient).help("Constant heat transfer coefficient between the two surfaces.").req();
+    above_zero("conductance", "Direct conductance", D::FilmCoefficient).help("Use a fixed conductance per area, or leave empty to use a layer.");
+const GAP_THICKNESS: Field = above_zero("thickness", "Layer thickness", D::Length)
+    .help("Physical thickness e for λ/e. Supply either conductivity or a table. Independent of the maximum gap.");
+const GAP_K: Field = above_zero("conductivity", "Constant λ", D::Conductivity).help("Layer conductivity. Leave empty when using a table.");
+const GAP_TABLE: Field = reference("conductivity_table", "λ(T) table", C::ConductivityTable)
+    .help("Shared conductivity at the local mean temperature. Create a Conductivity Table under Interactions.");
+const EPS_A: Field = above("emissivity_a", "Emissivity A", D::None, 0., 1.)
+    .help("Emissivity of surface A for parallel diffuse gray surfaces with unit view factor.")
+    .req();
+const EPS_B: Field = above("emissivity_b", "Emissivity B", D::None, 0., 1.).help("Emissivity of surface B, above zero and at most one.").req();
 const GAP: Field = num("max_gap", "Maximum gap", D::Length).help("Largest permitted normal separation. Use zero for coincident faces.").def("0");
-pub const THERMAL_CREATE: &[Field] = &[NAME, SIDE_A, SIDE_B, CONDUCTANCE, GAP];
-pub const THERMAL_EDIT: &[Field] = &[
-    reference("name", "Thermal coupling", C::ThermalCoupling).help("Choose the existing thermal coupling to edit.").req(),
+const fn gap_fields(name: Field) -> [Field; 8] {
+    [name, SIDE_A, SIDE_B, GAP, CONDUCTANCE, GAP_THICKNESS, GAP_K, GAP_TABLE]
+}
+pub const THERMAL_CREATE: &[Field] = &gap_fields(NAME);
+pub const THERMAL_EDIT: &[Field] =
+    &gap_fields(reference("name", "Conductive coupling", C::ThermalCoupling).help("Choose the conductive coupling to edit.").req());
+pub const THERMAL_DELETE: &[Field] = existing!("Conductive coupling", C::ThermalCoupling);
+pub const RADIATIVE_CREATE: &[Field] = &[NAME, SIDE_A, SIDE_B, GAP, EPS_A, EPS_B];
+pub const RADIATIVE_EDIT: &[Field] = &[
+    reference("name", "Radiative coupling", C::RadiativeThermalCoupling).help("Choose the radiative coupling to edit.").req(),
     SIDE_A,
     SIDE_B,
-    CONDUCTANCE,
     GAP,
+    EPS_A,
+    EPS_B,
 ];
-pub const THERMAL_DELETE: &[Field] = existing!("Thermal coupling", C::ThermalCoupling);
+pub const RADIATIVE_DELETE: &[Field] = existing!("Radiative coupling", C::RadiativeThermalCoupling);
+
+const TABLE_ROWS: Field =
+    table("points", "Conductivity λ(T)", D::ConductivityCurve, &["Temperature", "Conductivity"], fieldcraft_model::curves::MAX_POINTS)
+        .help("Increasing absolute temperatures and positive conductivities. Linear between points and constant beyond the ends.")
+        .req();
+pub const TABLE_CREATE: &[Field] = &[NAME, TABLE_ROWS];
+pub const TABLE_EDIT: &[Field] =
+    &[reference("name", "Table", C::ConductivityTable).help("Changes all couplings using this table.").req(), TABLE_ROWS];
+pub const TABLE_DELETE: &[Field] = existing!("Conductivity table", C::ConductivityTable);
+pub const TABLE_GENERATE: &[Field] = &[
+    NAME,
+    text("formula", "λ(T) in W/(m·K)")
+        .help("T is always in kelvin. Use +, -, *, /, ^, parentheses, exp, ln or sqrt. The resulting points can be edited.")
+        .hint("0.02 + 0.0001*(T-250)")
+        .req(),
+    num("start", "First temperature", D::Temperature).help("First sample, at or above absolute zero.").req(),
+    num("end", "Last temperature", D::Temperature).help("Last sample, above the first temperature.").req(),
+    int("count", "Samples", 2, fieldcraft_model::curves::MAX_POINTS as i64).help("Equally spaced points including both endpoints.").req(),
+];
 
 pub const TIE: &[Field] = &[
     NAME,

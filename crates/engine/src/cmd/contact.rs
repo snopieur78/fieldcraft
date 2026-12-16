@@ -236,60 +236,108 @@ pub const DELETE: CommandSpec = CommandSpec {
     },
 };
 
-/// A massless gap between independent temperature fields.
-fn thermal(p: &Value) -> Result<fieldcraft_model::ThermalCoupling> {
-    Ok(fieldcraft_model::ThermalCoupling {
+// The original command ID remains valid for constant-conductance models.
+fn thermal(p: &Value, radiative: bool) -> Result<fieldcraft_model::ThermalCoupling> {
+    let c = fieldcraft_model::ThermalCoupling {
         surface_a: text(p, "surface_a")?.into(),
         surface_b: text(p, "surface_b")?.into(),
         conductance: opt(p, "conductance")?,
         conductivity: opt(p, "conductivity")?,
         conductivity_table: opt(p, "conductivity_table")?,
         thickness: opt(p, "thickness")?,
-        emissivity_a: opt(p, "emissivity_a")?,
-        emissivity_b: opt(p, "emissivity_b")?,
+        emissivity_a: if radiative { Some(super::req(p, "emissivity_a")?) } else { opt(p, "emissivity_a")? },
+        emissivity_b: if radiative { Some(super::req(p, "emissivity_b")?) } else { opt(p, "emissivity_b")? },
         max_gap: opt(p, "max_gap")?.unwrap_or_default(),
-    })
+    };
+    if !radiative && (c.emissivity_a.is_some() || c.emissivity_b.is_some()) {
+        return Err(EngineError::Params("set emissivity_a and emissivity_b on a separate radiative thermal coupling".into()));
+    }
+    Ok(c)
+}
+
+fn delete_gap(s: &mut Session, p: &Value, radiative: bool) -> Result<Value> {
+    let n = name(p)?;
+    if s.model.thermal_coupling(n).is_some_and(|c| c.is_radiative() != radiative) {
+        return Err(EngineError::invalid("name", "the selected coupling uses a different heat transfer mechanism"));
+    }
+    s.model.remove_thermal_coupling(n)?;
+    Ok(Value::Null)
 }
 
 pub const THERMAL: CommandSpec = CommandSpec {
     id: "interaction.thermal",
-    label: "Thermal Coupling",
-    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","conductance":4,"max_gap"?:0} — exchange heat across fully overlapping, opposed planar face sets on separate nodes (linear triangles or quads). Positive conductance per area, maximum normal gap in length units. All heat solves report signed power from A to B."#,
+    label: "Conductive Thermal Coupling",
+    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","max_gap"?:0,"conductance"?:4,"thickness"?:0.01,"conductivity"?:0.03,"conductivity_table"?:"Gas"} — choose direct conductance or thickness with either conductivity or a named table. Opposing, fully overlapping planar faces with separate nodes. Positive power flows from A to B."#,
     form: Some(super::forms::THERMAL_CREATE),
     kind: CommandKind::Model,
     requires: &[Requirement::Set],
     run: |s, p| {
         let n = name(p)?;
-        s.model.add_thermal_coupling(n, thermal(p)?)?;
+        s.model.add_thermal_coupling(n, thermal(p, false)?)?;
         Ok(json!({"name":n}))
     },
 };
 
 pub const THERMAL_EDIT: CommandSpec = CommandSpec {
     id: "interaction.thermal.edit",
-    label: "Edit Thermal Coupling",
-    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","conductance":4,"max_gap"?:0} — replace a thermal coupling"#,
+    label: "Edit Conductive Thermal Coupling",
+    params: r#"{"name":"Gap","surface_a":"hot","surface_b":"cold","max_gap"?:0,"conductance"?:4,"thickness"?:0.01,"conductivity"?:0.03,"conductivity_table"?:"Gas"} — choose direct conductance or thickness with either conductivity or a named table. Opposing, fully overlapping planar faces with separate nodes. Positive power flows from A to B."#,
     form: Some(super::forms::THERMAL_EDIT),
     kind: CommandKind::Model,
     requires: &[Requirement::ThermalCoupling],
     run: |s, p| {
         let n = name(p)?;
-        s.model.replace_thermal_coupling(n, thermal(p)?)?;
+        s.model.replace_thermal_coupling(n, thermal(p, false)?)?;
         Ok(json!({"name":n}))
     },
 };
 
 pub const THERMAL_DELETE: CommandSpec = CommandSpec {
     id: "interaction.thermal.delete",
-    label: "Delete Thermal Coupling",
+    label: "Delete Conductive Thermal Coupling",
     params: r#"{"name":"Gap"}"#,
     form: Some(super::forms::THERMAL_DELETE),
     kind: CommandKind::Model,
     requires: &[Requirement::ThermalCoupling],
+    run: |s, p| delete_gap(s, p, false),
+};
+
+pub const RADIATIVE: CommandSpec = CommandSpec {
+    id: "interaction.thermal.radiative",
+    label: "Radiative Thermal Coupling",
+    params: r#"{"name":"Radiation","surface_a":"hot","surface_b":"cold","max_gap"?:0,"emissivity_a":0.8,"emissivity_b":0.6} — unit view factor, parallel diffuse gray surfaces. Each emissivity is positive and at most one. A conductive object may use the same pair."#,
+    form: Some(super::forms::RADIATIVE_CREATE),
+    kind: CommandKind::Model,
+    requires: &[Requirement::Set],
     run: |s, p| {
-        s.model.remove_thermal_coupling(name(p)?)?;
-        Ok(Value::Null)
+        let n = name(p)?;
+        s.model.add_thermal_coupling(n, thermal(p, true)?)?;
+        Ok(json!({"name":n}))
     },
+};
+
+pub const RADIATIVE_EDIT: CommandSpec = CommandSpec {
+    id: "interaction.thermal.radiative.edit",
+    label: "Edit Radiative Thermal Coupling",
+    params: r#"{"name":"Radiation","surface_a":"hot","surface_b":"cold","max_gap"?:0,"emissivity_a":0.8,"emissivity_b":0.6} — unit view factor, parallel diffuse gray surfaces. Each emissivity is positive and at most one. A conductive object may use the same pair."#,
+    form: Some(super::forms::RADIATIVE_EDIT),
+    kind: CommandKind::Model,
+    requires: &[Requirement::RadiativeThermalCoupling],
+    run: |s, p| {
+        let n = name(p)?;
+        s.model.replace_thermal_coupling(n, thermal(p, true)?)?;
+        Ok(json!({"name":n}))
+    },
+};
+
+pub const RADIATIVE_DELETE: CommandSpec = CommandSpec {
+    id: "interaction.thermal.radiative.delete",
+    label: "Delete Radiative Thermal Coupling",
+    params: r#"{"name":"Gap"}"#,
+    form: Some(super::forms::RADIATIVE_DELETE),
+    kind: CommandKind::Model,
+    requires: &[Requirement::RadiativeThermalCoupling],
+    run: |s, p| delete_gap(s, p, true),
 };
 
 /// A tie from the parameters.

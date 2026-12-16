@@ -261,6 +261,8 @@ pub enum Collection {
     Contact,
     Tie,
     ThermalCoupling,
+    RadiativeThermalCoupling,
+    ConductivityTable,
     Bond,
     Mass,
     Spring,
@@ -323,6 +325,8 @@ impl Collection {
             Collection::Contact => "contact",
             Collection::Tie => "tie",
             Collection::ThermalCoupling => "thermal_coupling",
+            Collection::RadiativeThermalCoupling => "radiative_thermal_coupling",
+            Collection::ConductivityTable => "conductivity_table",
             Collection::Bond => "bond",
             Collection::Mass => "point mass",
             Collection::Spring => "spring",
@@ -368,7 +372,11 @@ impl Session {
             Collection::Coupling => Box::new(m.couplings().keys().map(String::as_str)),
             Collection::Contact => Box::new(m.contacts().keys().map(String::as_str)),
             Collection::Tie => Box::new(m.ties().keys().map(String::as_str)),
-            Collection::ThermalCoupling => Box::new(m.thermal_couplings().keys().map(String::as_str)),
+            Collection::ThermalCoupling | Collection::RadiativeThermalCoupling => {
+                let radiation = matches!(c, Collection::RadiativeThermalCoupling);
+                Box::new(m.thermal_couplings().iter().filter(move |(_, c)| c.is_radiative() == radiation).map(|(n, _)| n.as_str()))
+            }
+            Collection::ConductivityTable => Box::new(m.conductivity_tables().keys().map(String::as_str)),
             Collection::Bond => Box::new(m.bonds().keys().map(String::as_str)),
             Collection::Mass => Box::new(m.masses().keys().map(String::as_str)),
             Collection::Spring => Box::new(m.springs().keys().map(String::as_str)),
@@ -480,6 +488,8 @@ pub enum Dim {
     FanCurve,
     /// A base-acceleration PSD table's `[frequency, spectral density]` rows.
     PsdCurve,
+    /// Gap conductivity rows [absolute temperature, thermal conductivity].
+    ConductivityCurve,
     /// A mass-normalised mode's participation factors `[Γ_x, Γ_y, Γ_z, Γ_rx, Γ_ry, Γ_rz]`: √mass for
     /// the translations, √mass·length for the rotations (a half power of the mass unit, which no
     /// [`Quantity`] holds).
@@ -505,6 +515,7 @@ impl Dim {
             | Dim::DofDisplacement
             | Dim::FanCurve
             | Dim::PsdCurve
+            | Dim::ConductivityCurve
             | Dim::Participation
             | Dim::Finding => {
                 return None;
@@ -572,6 +583,7 @@ impl Dim {
             }
             Dim::FanCurve => Some(if index == 0 { Q::VolumeFlow } else { Q::Pressure }),
             Dim::PsdCurve => Some(if index == 0 { Q::Frequency } else { Q::AccelerationPsd }),
+            Dim::ConductivityCurve => Some(if index == 0 { Q::Temperature } else { Q::ThermalConductivity }),
             Dim::Finding => Some(if parent.and_then(|p| p.get("kind")).and_then(Value::as_str) == Some("small_face") { Q::Area } else { Q::Length }),
             d => d.quantity(),
         }
@@ -590,6 +602,7 @@ impl Dim {
             Dim::DofDisplacement => "displacement",
             Dim::FanCurve => "volume flow and pressure",
             Dim::PsdCurve => "frequency and acceleration PSD",
+            Dim::ConductivityCurve => "temperature and conductivity",
             Dim::Participation => "participation factor",
             Dim::Finding => "length",
             d => d.quantity().map(Quantity::name)?,
