@@ -177,7 +177,7 @@ fn state(app: &ModelApp, c: &Capability) -> State {
         return State {
             enabled: true,
             running: app.ui.menu.as_deref() == Some(THERMAL_MENU) || app.dialog.as_ref().is_some_and(|d| THERMAL_ENTRIES.contains(&d.command)),
-            tip: "Create a conductive or radiative thermal coupling or a conductivity table.".into(),
+            tip: "Create an element group, a thermal coupling or a conductivity table.".into(),
         };
     }
     let missing = app.unavailable(c.id);
@@ -605,6 +605,15 @@ fn dropdown(app: &mut ModelApp, ui: &egui::Ui, key: &str, entries: &'static [Cap
     let mut rows = rows(app, entries);
     if key == THERMAL_MENU {
         rows.retain(|row| THERMAL_ENTRIES.contains(&row.id));
+        rows.push(Row {
+            id: "model.set.create",
+            label: "New Element Group…",
+            icon: "model.set.create",
+            note: String::new(),
+            enabled: app.unavailable("model.set.create").is_none(),
+            tip: "Pick elements or enter IDs. Choose a local face for a thermal interface.".into(),
+            entry: true,
+        });
     }
     let out = open_menu(app, ui, key, dropdown_id(key), anchor, opened, || rows.iter().map(item).collect())?;
     // The first pass measures the menu unseen: its geometry is not where it will be drawn.
@@ -618,7 +627,11 @@ fn dropdown(app: &mut ModelApp, ui: &egui::Ui, key: &str, entries: &'static [Cap
             }
         }
     }
-    out.picked.and_then(|picked| rows.iter().find(|r| r.id == picked.id)).map(|r| r.id)
+    let id = out.picked.and_then(|picked| rows.iter().find(|r| r.id == picked.id))?.id;
+    if key == THERMAL_MENU && id == "model.set.create" && app.pick.selection.is_empty() {
+        app.pick.filter = crate::selection::Filter::Elements;
+    }
+    Some(id)
 }
 
 /// The toolbar as the control channel reports it: the workspaces and tabs, the current ones, the

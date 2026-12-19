@@ -172,13 +172,13 @@ fn the_selector_and_the_select_bar_stay_in_sync() {
     // The two controls side by side, as the bar and the form draw them.
     let controls = |app: &mut ModelApp, events: Vec<egui::Event>| {
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, WINDOW)), events, ..Default::default() };
-        let out = ctx.run_ui(raw, |ui| {
+        let mut out = ctx.run_ui(raw, |ui| {
             solidcraft_ui_registry::clear_handles();
             by_segment(app, ui, false);
             filter_button(app, ui);
             by_segment(app, ui, true);
         });
-        drop(out);
+        out.textures_delta.clear();
     };
     let press = |app: &mut ModelApp, name: &str| {
         controls(app, vec![]);
@@ -200,9 +200,10 @@ fn the_selector_and_the_select_bar_stay_in_sync() {
     let texts: Vec<String> = run(&mut app, &ctx, vec![]).into_iter().map(|t| t.0).collect();
     assert!(texts.iter().any(|t| t == "Through"), "the form's chip: {texts:?}");
     let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, WINDOW)), ..Default::default() };
-    let out = ctx.run_ui(raw, |ui| {
+    let mut out = ctx.run_ui(raw, |ui| {
         filter_button(&mut app, ui);
     });
+    out.textures_delta.clear();
     let button: Vec<String> = out
         .shapes
         .iter()
@@ -337,4 +338,82 @@ fn a_form_slims_the_bar_only_when_it_picks() {
     app.start("model.material.create").unwrap();
     run(&mut app, &ctx, vec![]);
     assert_eq!(crate::viewport::picking_line(&app), None, "a material picks nothing");
+}
+
+#[test]
+fn element_group_from_picks_and_ids_can_also_supply_an_interface() {
+    let ctx = egui::Context::default();
+    let mut app = app_with_bar();
+    app.select([Item::Element(1), Item::Element(2)], Mode::Replace);
+    app.create_set_from_selection().unwrap();
+    set_name(&mut app, "Heater");
+    click_target(&mut app, &ctx, "set_form:by:ids");
+    assert_eq!(app.pick.tool.ids, "1, 2");
+    set_ids(&mut app, "1-4, 17");
+    assert!(waits(&app).is_some());
+    click_target(&mut app, &ctx, "dialog:ok");
+    assert!(app.session.model.set("Heater").is_none());
+    set_ids(&mut app, "1-");
+    assert!(waits(&app).is_some());
+    set_ids(&mut app, "1-4, 2");
+    click_target(&mut app, &ctx, "group:face:1");
+    assert_eq!(app.pick.tool.ids, "1-4:1");
+    assert!(params(&app).get("elements").is_none());
+    app.pick.tool.include_elements = true;
+    run(&mut app, &ctx, vec![]);
+    let saved = params(&app);
+    click_target(&mut app, &ctx, "dialog:ok");
+    let group = app.session.model.resolve_set("Heater").unwrap();
+    assert_eq!(group.elements, [1, 2, 3, 4]);
+    assert_eq!(group.faces, (1..=4).map(|element| ElementFace { element, face: 1 }).collect::<Vec<_>>());
+    app.open_form("model.set.edit", saved.clone());
+    run(&mut app, &ctx, vec![]);
+    assert_eq!(params(&app), saved);
+    assert!(app.pick.tool.include_elements);
+    app.select([Item::Face(ElementFace { element: 2, face: 1 })], Mode::Remove);
+    run(&mut app, &ctx, vec![]);
+    assert_eq!(params(&app)["elements"], json!([1, 3, 4]));
+    click_target(&mut app, &ctx, "group:volume");
+    assert!(params(&app).get("faces").is_none());
+    assert_eq!(params(&app)["elements"], json!([1, 3, 4]));
+}
+
+#[test]
+fn grouped_faces_couple_and_parent_elements_take_power_and_temperature() {
+    let mut app = ModelApp::new(fieldcraft_engine::Session::default());
+    let mut script: Value = serde_json::from_str(include_str!("../../../../tests/oracle/thermal-gap/recipe.json")).unwrap();
+    script.as_array_mut().unwrap().pop();
+    app.run_script(&script).unwrap();
+    let coupling = Some((crate::browser::Def::ThermalCoupling, "Gap".to_string()));
+    app.select_definition(coupling.clone());
+    let original = app.overlay().1.tris.len();
+    assert!(original > 0);
+    for name in ["LowerGap", "UpperGap"] {
+        let faces = app.session.model.resolve_set(name).unwrap().faces;
+        app.open_form("model.set.edit", json!({"name": name, "faces": faces}));
+        sync(&mut app);
+        app.pick.tool.include_elements = true;
+        sync(&mut app);
+        app.run_dialog().unwrap();
+        assert_eq!(app.session.model.resolve_set(name).unwrap().faces, faces);
+    }
+    app.select_definition(coupling);
+    assert_eq!(app.overlay().1.tris.len(), original);
+    app.run("solve.heat", json!({"step":"Heat"})).unwrap();
+    let group = app.session.model.set("LowerGap").unwrap();
+    assert_eq!(group.elements.len(), 4);
+    let load = json!({"name":"Heater","type":"heat_source","power":1.0,"set":"LowerGap"});
+    let accepts = crate::thermal_form::accepts_group("model.load.create", load.as_object().unwrap());
+    assert!(accepts(group));
+    let faces_only = fieldcraft_model::Set { faces: group.faces.clone(), ..Default::default() };
+    assert!(!accepts(&faces_only));
+    for cmd in ["interaction.thermal", "interaction.thermal.radiative"] {
+        let fits = crate::thermal_form::accepts_group(cmd, &Default::default());
+        assert!(fits(group) && fits(&faces_only));
+        assert!(!fits(&fieldcraft_model::Set { elements: group.elements.clone(), ..Default::default() }));
+    }
+    app.run("model.load.create", load).unwrap();
+    app.run("model.boundary_condition.create", json!({"name":"Held","type":"temperature","target":{"set":"LowerGap"},"value":400})).unwrap();
+    assert_eq!(app.session.model.set_users("LowerGap").len(), 4);
+    assert!(app.run("model.set.delete", json!({"name":"LowerGap"})).is_err());
 }

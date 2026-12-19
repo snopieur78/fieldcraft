@@ -76,6 +76,30 @@ Material properties: `thermal.conductivity` (k, or [kx, ky, kz] along the global
 the [material library](material-library.md) adds cited ones. Mechanical boundary conditions and
 loads are ignored by heat transfer steps.
 
+### Element groups for thermal zones
+
+Open **Interactions → Thermal Couplings → New Element Group…** or **Geometry → Regions → Set**.
+The browser lists the saved names under **Groups (Sets)**. Edit a group there to update the
+region used by every definition that names it.
+
+1. Choose **Elements** and click or drag a box. Shift adds picks and Ctrl or Cmd toggles them.
+   Switch to **Ids** to review or change the list, for example `12-16, 23`. Correct any missing
+   numbers before saving.
+2. Keep **Volume** for a heat source. To define an interface, choose the local face number
+   and check the highlighted area. Face numbering follows each element's node order. Where
+   local numbers differ, use **El. faces** and pick the faces directly or type `12-16:2, 23:4`.
+3. Give the group a name and create it. For a coupling, repeat on the opposing surface and
+   choose the two groups as **Surface A** and **Surface B**. Their planar patches must cover
+   one another. The meshes can have different subdivisions.
+
+**Include parent elements** saves both the faces and their elements in one group. Coupling
+and surface flux use the faces. A heat source uses the elements and takes power per unit
+volume. A prescribed temperature acts on **all nodes** of the group, including those on
+the other side of each parent element. Leave the option off to prescribe just the face nodes.
+
+Numbered groups belong to the current mesh. Review them after remeshing. For a whole CAD
+face that should follow a remesh, use a geometry face instead.
+
 ## Theory
 
 ### Conduction

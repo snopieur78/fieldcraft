@@ -679,6 +679,10 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         units: &units,
                         names: &|c| {
                             let mut names = session.names(c);
+                            if c == fieldcraft_engine::schema::Collection::Set {
+                                let accepts = crate::thermal_form::accepts_group(spec_id, given);
+                                names.retain(|name| session.model.set(name).is_some_and(&accepts));
+                            }
                             if c == fieldcraft_engine::schema::Collection::Set
                                 && let Some(p) = &pending
                                 && !names.contains(p)

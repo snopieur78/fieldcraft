@@ -17,6 +17,20 @@ pub fn active(id: &str) -> bool {
     conductive(id) || matches!(id, "interaction.thermal.radiative" | "interaction.thermal.radiative.edit")
 }
 
+/// Filter explicit mesh groups by the members the command consumes. Geometry
+/// may still be unmeshed, so keep its potential regions until model resolution.
+pub fn accepts_group(id: &str, fields: &Fields) -> impl Fn(&fieldcraft_model::Set) -> bool + use<> {
+    use fieldcraft_model::Entity;
+    let heat = matches!(id, "model.load.create" | "model.load.edit") && is(fields, "type", "heat_source");
+    let coupling = active(id);
+    move |group| {
+        (!heat && !coupling)
+            || (heat && !group.elements.is_empty())
+            || (coupling && !group.faces.is_empty())
+            || group.geometry.iter().any(|g| matches!(g.entity, Entity::Body | Entity::Face(_)))
+    }
+}
+
 fn is(fields: &Fields, key: &str, value: &str) -> bool {
     fields.get(key).and_then(Value::as_str) == Some(value)
 }

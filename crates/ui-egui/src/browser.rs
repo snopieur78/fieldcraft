@@ -1284,7 +1284,7 @@ fn mesh_items(m: &Model) -> Vec<Item> {
 
 /// The definition groups below Mesh: key, label and the kinds each lists.
 const GROUPS: [(&str, &str, &[Def]); 7] = [
-    ("sets", "Sets", &[Def::Set]),
+    ("sets", "Groups (Sets)", &[Def::Set]),
     ("materials", "Materials", &[Def::Material]),
     ("sections", "Sections", &[Def::Section]),
     ("steps", "Steps", &[Def::Step]),
@@ -1321,6 +1321,25 @@ fn group_items(m: &Model, key: &str, kinds: &[Def]) -> Vec<Item> {
     for kind in kinds {
         for name in kind.names(m) {
             let note = match kind {
+                Def::Set => m.set(&name).map(|set| {
+                    let mut counts = Vec::new();
+                    for (n, label) in [
+                        (set.elements.len(), "element"),
+                        (set.faces.len(), "face"),
+                        (set.nodes.len(), "node"),
+                        (set.edges.len(), "edge"),
+                        (set.geometry.len(), "entity"),
+                    ] {
+                        if n > 0 {
+                            counts.push(match (n, label) {
+                                (1, _) => format!("1 {label}"),
+                                (_, "entity") => format!("{n} entities"),
+                                _ => format!("{n} {label}s"),
+                            });
+                        }
+                    }
+                    counts.join(" · ")
+                }),
                 Def::Spring => m.spring(&name).map(|s| s.kind().to_string()),
                 Def::Connector => m.connector(&name).map(|c| c.kind.label().to_string()),
                 Def::InitialField => m.initial_field(&name).map(|f| format!("initial {}", f.kind())),

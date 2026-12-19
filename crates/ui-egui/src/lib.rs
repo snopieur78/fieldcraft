@@ -1354,13 +1354,20 @@ impl ModelApp {
                 let section = spec.id == "model.section.create";
                 let solid =
                     |set: &fieldcraft_model::Set| !set.elements.is_empty() || set.geometry.iter().any(|g| g.entity == fieldcraft_model::Entity::Body);
-                let fits =
-                    |c, name: &str| !(section && c == fieldcraft_engine::schema::Collection::Set) || session.model.set(name).is_some_and(solid);
+                let accepts = thermal_form::accepts_group(spec.id, obj);
+                let fits = |c, name: &str| {
+                    c != fieldcraft_engine::schema::Collection::Set
+                        || session.model.set(name).is_some_and(|group| (!section || solid(group)) && accepts(group))
+                };
                 let pick = |c| match &selected {
                     Some((kind, name)) if kind.collection() == c => Some(name.clone()).filter(|n| fits(c, n)),
                     _ => Some(session.names(c)).filter(|n| n.len() == 1).and_then(|n| n.into_iter().next()).filter(|n| fits(c, n)),
                 };
+                let needs_second_side = thermal_form::active(spec.id) && !obj.contains_key("surface_b");
                 form::preselect(form, obj, &pick);
+                if needs_second_side && obj.get("surface_a") == obj.get("surface_b") {
+                    obj.remove("surface_b");
+                }
                 // A contour starts on the field shown, one the result has.
                 if spec.id == "results.contour"
                     && !field_given
@@ -1598,6 +1605,11 @@ impl ModelApp {
     /// selection, its properties in the panel, and the form closes (back to the form it was
     /// opened from, if any).
     pub(crate) fn form_done(&mut self) {
+        // A face pick alone would override the new mixed group's volume target
+        // when the user opens a heat source immediately after creating it.
+        if self.dialog.as_ref().is_some_and(|d| set_form::is_set_form(d.command)) && self.pick.tool.include_elements {
+            self.clear_selection();
+        }
         if let Some(d) = &self.dialog
             && let Some(kind) = browser::Def::ALL.into_iter().find(|k| k.command("create") == d.command)
             && let Ok(params) = serde_json::from_str::<Value>(&d.text)
@@ -2990,6 +3002,8 @@ impl ModelApp {
             return (scene, self.pick.overlay.1.clone());
         }
         let sets = self.selected_sets();
+        let thermal = self.dialog.as_ref().is_some_and(|d| thermal_form::active(d.command))
+            || matches!(self.selected, Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling, _)));
         let cut = self.partition_preview();
         let merge = self.merge_preview();
         let relax_key = self.dialog.as_ref().filter(|d| d.command == "mesh.node.relax").map(|d| d.text.clone());
@@ -2998,7 +3012,8 @@ impl ModelApp {
         let mid_key = self.dialog.as_ref().filter(|d| d.command == midsurface_form::COMMAND).map(|d| d.text.clone());
         // Over result contours the selection is an outline, as the hover is (#207).
         let fill = self.plot.1.is_none();
-        let selected = hash(&|h| (scene, self.pick.generation, &sets, &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h));
+        let selected =
+            hash(&|h| (scene, self.pick.generation, &sets, thermal, &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h));
         let key = hash(&|h| (selected, self.pick.hover_generation).hash(h));
         if self.pick.overlay.0 == Some(key) {
             return (key, self.pick.overlay.1.clone());
@@ -3015,9 +3030,12 @@ impl ModelApp {
             }
             // Both sides of a thermal coupling use the same highlight as a selected set.
             for name in &sets {
-                let Some(items) = self.set_items(name) else {
+                let Some(mut items) = self.set_items(name) else {
                     continue;
                 };
+                if thermal {
+                    items.retain(|i| matches!(i, selection::Item::Geometry(_) | selection::Item::Face(_)));
+                }
                 let highlight = t.glyph_colors().highlight;
                 let m = self.with_picker(|p| p.items_overlay(&items, highlight));
                 s.tris.extend(m.tris);
@@ -3225,6 +3243,11 @@ impl ModelApp {
 
     /// Preview the draft pair while the editor is open, including unsaved changes.
     fn selected_sets(&self) -> Vec<String> {
+        // The editable selection already draws the draft. The last saved group
+        // may still contain faces the user just removed.
+        if self.dialog.as_ref().is_some_and(|d| set_form::is_set_form(d.command)) {
+            return Vec::new();
+        }
         if let Some(d) = self.dialog.as_ref().filter(|d| thermal_form::active(d.command)) {
             let params = serde_json::from_str::<Value>(&d.text).unwrap_or(Value::Null);
             return ["surface_a", "surface_b"].into_iter().filter_map(|k| params.get(k)?.as_str().map(str::to_owned)).collect();
