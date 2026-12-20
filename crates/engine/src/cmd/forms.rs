@@ -834,6 +834,90 @@ const DISTRIBUTION: Field = choice("distribution", "Distribution", &[("total", "
     .def("\"total\"");
 const LOAD_SET: Field = reference("set", "Region", C::Set).help("The faces or elements the load acts on.").req();
 
+const HEAT_ROWS: usize = fieldcraft_model::heat_load::MAX_ROWS;
+const BASIS: Field = choice("basis", "Evaluate at", &[("surface", "Surface temperature"), ("film", "Mean of surface and fluid")])
+    .help("The local temperature used to read h. The heat flux always uses the full surface-to-fluid temperature difference.")
+    .def(r#""surface""#);
+const FILM_LAW: Field = variants(
+    "law",
+    "Convection law",
+    &[
+        variant("constant", "Constant h", &[]),
+        variant(
+            "mcadams",
+            "McAdams",
+            &[
+                above_zero("alpha", "Coefficient α", D::FilmCoefficient)
+                    .help("Film coefficient at a 1 K difference. Include geometry and fluid properties in α.")
+                    .req(),
+                positive("exponent", "Exponent n", D::None)
+                    .help("Exponent of the absolute temperature difference in kelvin. Zero gives constant h.")
+                    .req(),
+            ],
+        ),
+        variant(
+            "temperature",
+            "Table h(T)",
+            &[
+                BASIS,
+                table("points", "Film coefficient", D::FilmTemperature, &["T", "h"], HEAT_ROWS)
+                    .help("Increasing temperatures. Linear between points and held at the ends.")
+                    .req(),
+            ],
+        ),
+        variant(
+            "time",
+            "Table h(t)",
+            &[table("points", "Film coefficient", D::FilmTime, &["t", "h"], HEAT_ROWS)
+                .help("Increasing step times. Linear between points and held at the ends.")
+                .req()],
+        ),
+        variant(
+            "time_temperature",
+            "Table h(T, t)",
+            &[
+                BASIS,
+                table("grid", "Film coefficient", D::FilmGrid, &["t", "T", "h"], HEAT_ROWS)
+                    .help("For each increasing time, repeat the same increasing temperatures. Bilinear interpolation, held at the ends.")
+                    .req(),
+            ],
+        ),
+    ],
+)
+.help("How the heat transfer coefficient h varies.")
+.def(r#"{"type":"constant"}"#);
+const IRRADIANCE: Field =
+    positive("flux", "Irradiance", D::HeatFlux).help("Incident solar power per area of the selected faces, before absorption.").req();
+const SOLAR_PROFILE: Field = variants(
+    "profile",
+    "Sunlight",
+    &[
+        variant("constant", "Constant", &[IRRADIANCE]),
+        variant(
+            "periodic",
+            "Day / night",
+            &[
+                IRRADIANCE,
+                above_zero("period", "Period", D::Time).help("Length of one repeating cycle, for example 24 h.").req(),
+                positive("start", "Sunrise", D::Time).help("Time from the start of a cycle to the start of sunlight.").req(),
+                above_zero("duration", "Daylight", D::Time)
+                    .help("Duration of sunlight per cycle. Irradiance is zero for the rest of the cycle.")
+                    .req(),
+            ],
+        ),
+        variant(
+            "table",
+            "Table G(t)",
+            &[table("points", "Irradiance", D::SolarTime, &["t", "G"], HEAT_ROWS)
+                .help("Incident solar flux at increasing step times. Linear between points and held at the ends.")
+                .req()],
+        ),
+    ],
+)
+.help("Incident radiation on the face plane. No automatic shadowing or orientation correction.")
+.req()
+.def(r#"{"type":"constant"}"#);
+
 pub const LOAD: [Field; 3] = [
     NAME,
     variants(
@@ -953,12 +1037,16 @@ pub const LOAD: [Field; 3] = [
                 "Convection",
                 &[
                     LOAD_SET,
-                    positive("film", "Film coefficient", D::FilmCoefficient)
-                        .help("Convective heat transfer coefficient. Still air ≈ 5–25 W/(m²·K), water 500–10000.")
-                        .req(),
+                    FILM_LAW,
+                    above_zero("film","Film coefficient",D::FilmCoefficient).help("Required for constant convection.").hint("required"),
                     num("sink", "Sink temperature", D::Temperature).help("The temperature of the surrounding fluid.").req(),
                 ],
             ),
+            variant("solar_flux","Solar Flux",&[
+                LOAD_SET,
+                range("absorptivity","Absorptivity",D::None,0.,1.).help("Fraction of incident solar flux absorbed by the surface, from 0 to 1.").req(),
+                SOLAR_PROFILE,
+            ]),
             variant(
                 "radiation",
                 "Radiation",

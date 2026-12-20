@@ -80,10 +80,54 @@ a step lists it or `model.step.activate` assigns it.
 |---|---|---|
 | boundary condition `temperature` | `target` (`{"set"}`), `value` | heat transfer and coupled steps: a prescribed temperature |
 | load `surface_flux` | `set` (faces), `flux` | heat per area into the faces (positive heats the body) |
-| load `convection` | `set` (faces), `film` h, `sink` T∞ | heat flux h (T∞ − T) into the faces |
+| load `convection` | `set` (faces), `film` h or `law`, `sink` T∞ | heat flux h (T∞ − T) into the faces |
+| load `solar_flux` | `set` (faces), `absorptivity`, `profile` | absorbed fraction of the irradiance into the faces |
 | load `radiation` | `set` (faces), `emissivity` ε (above 0, at most 1), `ambient` T_amb (absolute, ≥ 0 K) | heat flux ε σ (T⁴ − T_amb⁴) out of the faces, to the surroundings only |
 | load `heat_source` | `set` (elements), `power` | heat per volume |
 | load `temperature` | `target`, `value` | stress steps: a temperature field that strains the material |
+
+### Convection and sunlight
+
+Choose **New Load → Convection** and a face group. The sink is the fluid temperature.
+For constant h, enter **Film coefficient** as before. For a variable h, omit `film` and
+choose one of the following laws. These command examples use seconds, °C and W/(m² K).
+
+| Convection law | Example value of `law` |
+|---|---|
+| McAdams | `{"type":"mcadams","alpha":2,"exponent":0.25}` |
+| Table h(T) | `{"type":"temperature","basis":"surface","points":[[20,5],[60,10]]}` |
+| Table h(t) | `{"type":"time","points":[[0,5],[3600,10]]}` |
+| Table h(T, t) | `{"type":"time_temperature","basis":"film","grid":[[0,20,5],[0,60,10],[3600,20,8],[3600,60,14]]}` |
+
+McAdams uses h = α (|T − T∞| / 1 K)ⁿ. Supply α (the value of h at a 1 K difference)
+and n for the fluid, geometry and regime. The absolute difference keeps h real and
+nonnegative during heating and cooling. The signed difference sets the heat flow direction.
+
+The solver evaluates h at each face quadrature point. Choose **Surface temperature**
+for T or **Mean of surface and fluid** for (T + T∞)/2. Enter increasing coordinates.
+For the combined table, enter time, temperature and h in that order. Repeat the same
+temperature grid at each time. Interpolation is linear along each axis and holds endpoint
+values outside the table. Time starts at zero in each transient heat step. The θ method
+samples convection at increment endpoints, so use increments that resolve the changes in h.
+
+Choose **New Load → Solar Flux** and enter absorptivity from 0 to 1. The input G is the
+incident power per unit area on the selected plane, including any orientation or shadow
+correction you need. The absorbed flux is absorptivity × G. Choose **Constant** for a
+steady or transient calculation. **Day / night** and **Table G(t)** require transient heat.
+
+```json
+{"command":"model.load.create","params":{"name":"Sun","type":"solar_flux","set":"Top",
+  "absorptivity":0.8,"profile":{"type":"periodic","flux":800,"period":"24 h","start":"6 h","duration":"12 h"}}}
+```
+
+The example supplies 640 W/m² from 06:00 until 18:00 each day and zero at night.
+For a measured history use e.g. `{"type":"table","points":[[0,0],["12 h",800],["24 h",0]]}`.
+The table holds its first and last values beyond the supplied times. The solver integrates
+the prescribed solar flux over each increment, including sunrise, sunset and table knots.
+The load readout shows instantaneous end power, which can be zero even when the last
+increment received sunlight. Try the [solar plate example](../../../examples/thermal-solar/).
+
+### Material data
 
 Material properties: `thermal.conductivity` (k, or [kx, ky, kz] along the global axes),
 `thermal.specific_heat` with `density` (transient steps), `thermal.expansion` and
@@ -414,11 +458,11 @@ before interpreting the temperature contours.
    temperatures (a node held at two values is refused, naming both), the nested dissection order,
    the reduction checked against the factor budget. Every temperature prescribed: "every
    temperature is prescribed; there is nothing to solve".
-4. **Assemble** K (with films and thermal couplings), C for a transient step (an element without density and specific
+4. **Assemble** K (with constant films and thermal couplings), C for a transient step (an element without density and specific
    heat is refused, naming it), f; in element label order.
 5. **Factor** the reduced K (steady) or C + θΔt K (transient) by Cholesky. A singular one is
    reported as "the temperature is undetermined at node N: no temperature boundary condition,
-   convection or radiation reaches its part of the model". With radiation, each Newton iteration
+   convection or radiation reaches its part of the model". With variable convection or radiation, each Newton iteration
    factors K + J (steady) or C + θΔt (K + J) (transient) afresh.
 6. **Solve.** Steady: once (with temperature tables, until the Picard iteration settles; with
    radiation, until Newton's does). Transient: n increments, each a right-hand side and a back

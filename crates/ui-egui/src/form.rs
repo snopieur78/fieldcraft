@@ -651,9 +651,13 @@ impl Form<'_> {
         };
         let mut next = current.clone();
         let mut changed = false;
-        // The conductivity table puts each unit in its own column heading.
+        // Thermal tables show each unit in its own column heading.
         let unit = match f.kind {
-            Kind::Points { dim: schema::Dim::ConductivityCurve, .. } => None,
+            Kind::Points {
+                dim:
+                    schema::Dim::ConductivityCurve | schema::Dim::FilmTemperature | schema::Dim::FilmTime | schema::Dim::FilmGrid | schema::Dim::SolarTime,
+                ..
+            } => None,
             _ => f.unit_label(self.cx.units),
         };
         // Up to three components share a line when each still shows a value such as -12000
@@ -1306,6 +1310,9 @@ impl Form<'_> {
                                 let symbol = if i == 0 { "T" } else { "λ" };
                                 format!("{symbol} ({})", self.cx.units.symbol(q))
                             }),
+                            Some(dim @ (schema::Dim::FilmTemperature | schema::Dim::FilmTime | schema::Dim::FilmGrid | schema::Dim::SolarTime)) => {
+                                dim.resolve(None, i).map(|q| format!("{c} ({})", self.cx.units.symbol(q)))
+                            }
                             _ => None,
                         }
                         .unwrap_or_else(|| caption(c));
@@ -1724,7 +1731,12 @@ fn options_fit(ui: &mut Ui, label: &str, labels: &[&str], index: usize, path: &s
 /// or a drop-down whose longest choice would be cut there.
 fn stacked(ui: &Ui, f: &Field, label_width: f32) -> bool {
     match f.kind {
-        Kind::RefChoices(..) | Kind::Points { dim: schema::Dim::ConductivityCurve, .. } => true,
+        Kind::RefChoices(..)
+        | Kind::Points {
+            dim:
+                schema::Dim::ConductivityCurve | schema::Dim::FilmTemperature | schema::Dim::FilmTime | schema::Dim::FilmGrid | schema::Dim::SolarTime,
+            ..
+        } => true,
         Kind::Text if f.key == "formula" => true,
         Kind::Choice(options) if f.key != "field" => {
             let font = egui::TextStyle::Button.resolve(ui.style());
