@@ -34,6 +34,10 @@ const LOADS: &str = "loads";
 struct Head {
     step: String,
     stats: Stats,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_increment: Option<fieldcraft_solver::heat::IncrementBalance>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    transfers: Vec<fieldcraft_solver::heat::InterfaceFlow>,
 }
 
 /// Checks the result, then writes it.
@@ -64,7 +68,7 @@ pub(super) fn write_unchecked<S: WriteStore + ?Sized>(
     write_summary(store, w, "applied_total", &[r.applied_total])?;
     write_summary(store, w, "reaction_total", &[r.reaction_total])?;
     write_loads(store, w, &r.loads)?;
-    let head = Head { step: r.step.clone(), stats: r.stats.clone() };
+    let head = Head { step: r.step.clone(), stats: r.stats.clone(), last_increment: r.last_increment, transfers: r.transfers.clone() };
     Ok((head_value(&head, "the heat head")?, frames))
 }
 
@@ -78,8 +82,10 @@ pub fn read<S: ReadStore + ?Sized>(r: &StepReader<'_, S>) -> Result<HeatResult> 
     let frames = (0..count).map(|k| frame_of(&temperatures, k, n).map(<[f64]>::to_vec)).collect::<Result<Vec<_>>>()?;
     let flux = records::<3>(&r.field_f64("flux", "nodes", 3)?)?;
     let reaction = r.field_f64("reaction", "nodes", 1)?;
-    Ok(HeatResult {
+    let result = HeatResult {
         step: head.step,
+        last_increment: head.last_increment,
+        transfers: head.transfers,
         nodes,
         times,
         frames,
@@ -92,7 +98,9 @@ pub fn read<S: ReadStore + ?Sized>(r: &StepReader<'_, S>) -> Result<HeatResult> 
         stats: head.stats,
         warnings: r.strings("warnings")?,
         table_ranges: Vec::new(),
-    })
+    };
+    check(&result)?;
+    Ok(result)
 }
 
 /// Writes the temperature frames, one per time; returns the durable frame count.
@@ -128,6 +136,17 @@ fn point_of(v: [f64; 6]) -> PointFlux {
 /// A heat transfer result is checked for what reading it relies on: ascending nodes, one time per frame, and arrays of
 /// the nodes' length.
 pub fn check(h: &HeatResult) -> Result<()> {
+    if let Some(b) = h.last_increment
+        && (!(0.5..=1.0).contains(&b.theta)
+            || !(b.duration > 0.0 && b.duration.is_finite())
+            || !b.supplied.is_finite()
+            || !(b.duration * b.stored).is_finite())
+    {
+        return Err(Error::Invalid("invalid last heat increment".into()));
+    }
+    if h.transfers.iter().any(|t| !(t.area > 0.0 && t.area.is_finite() && t.power.is_finite()) || t.components.is_some_and(|c| !c.is_finite())) {
+        return Err(Error::Invalid("invalid thermal interface area or power".into()));
+    }
     if !ascending(&h.nodes) {
         return Err(Error::Invalid("its nodes do not ascend".into()));
     }

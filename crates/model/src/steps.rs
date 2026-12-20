@@ -1964,6 +1964,10 @@ pub struct StepInputs<'a> {
     contacts: &'a BTreeMap<String, crate::Contact>,
     ties: &'a BTreeMap<String, crate::Tie>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    thermal_couplings: &'a BTreeMap<String, crate::ThermalCoupling>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    conductivity_tables: BTreeMap<&'a str, &'a crate::TemperatureTable>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     bonds: &'a BTreeMap<String, crate::Bond>,
     masses: &'a BTreeMap<String, crate::PointMass>,
     springs: &'a BTreeMap<String, crate::Spring>,
@@ -2065,6 +2069,13 @@ impl Model {
             couplings: &self.couplings,
             contacts: &self.contacts,
             ties: &self.ties,
+            thermal_couplings: &self.thermal_couplings,
+            conductivity_tables: self
+                .thermal_couplings
+                .values()
+                .filter_map(|c| c.conductivity_table.as_deref())
+                .filter_map(|name| self.conductivity_tables.get(name).map(|t| (name, t)))
+                .collect(),
             bonds: &self.bonds,
             masses: &self.masses,
             springs: &self.springs,

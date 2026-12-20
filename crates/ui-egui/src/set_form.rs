@@ -4,7 +4,10 @@
 //! Select bar is one line naming them and the count. The members are the selection; Create runs `model.set.create` (Apply `model.set.edit`)
 //! with them as its member lists.
 
+use std::collections::BTreeSet;
+
 use egui::{Rect, RichText, Vec2};
+use fieldcraft_model::ElementFace;
 use serde_json::{Value, json};
 use solidcraft_ui_kit as kit;
 use solidcraft_ui_kit::BackingTooltipExt as _;
@@ -40,18 +43,41 @@ pub(crate) fn sync(app: &mut ModelApp) {
     let mut params = given.clone();
     if app.pick.tool.loaded != Some(opening) {
         app.pick.tool.loaded = Some(opening);
+        app.pick.tool.include_elements = false;
+        app.pick.tool.ids_generation = None;
         // A new set opens named, so Create waits only for the picks.
         let unnamed = params.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty());
         if unnamed && let Some(map) = params.as_object_mut() {
             map.insert("name".into(), json!(selection::fresh_set_name(&app.session.model, "Set-1")));
         }
-        if let Ok(items) = selection::items_from_params(&params)
+        if let Ok(mut items) = selection::items_from_params(&params)
             && !items.is_empty()
         {
+            // Only collapse an exact face/parent pair. Arbitrary mixed sets keep every member.
+            if items.iter().all(|i| matches!(i, Item::Face(_) | Item::Element(_))) {
+                let parents = parent_elements(items.iter());
+                let elements = items.iter().filter_map(|i| if let Item::Element(e) = i { Some(*e) } else { None });
+                if !parents.is_empty() && elements.eq(parents) {
+                    items.retain(|i| matches!(i, Item::Face(_)));
+                    app.pick.tool.include_elements = true;
+                }
+            }
             app.select(items, Mode::Replace);
         }
     }
-    let filled = selection::with_members(&params, &app.pick.selection);
+    if app.pick.tool.by == By::Ids && app.pick.tool.ids_generation != Some(app.pick.generation) {
+        reflect_ids(app);
+    }
+    let mut filled = selection::with_members(&params, &app.pick.selection);
+    if app.pick.tool.include_elements && !app.pick.selection.is_empty() {
+        if app.pick.selection.filter() == Some(Filter::ElementFaces) {
+            if let Some(fields) = filled.as_object_mut() {
+                fields.insert("elements".into(), json!(parent_elements(app.pick.selection.items())));
+            }
+        } else {
+            app.pick.tool.include_elements = false;
+        }
+    }
     if filled != given
         && let Some(d) = app.dialog.as_mut()
     {
@@ -59,9 +85,48 @@ pub(crate) fn sync(app: &mut ModelApp) {
     }
 }
 
+fn parent_elements<'a>(items: impl IntoIterator<Item = &'a Item>) -> BTreeSet<u32> {
+    items
+        .into_iter()
+        .filter_map(|i| match i {
+            Item::Face(f) => Some(f.element),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Entering Ids must never replace a mouse selection with the last group's numbers.
+fn reflect_ids(app: &mut ModelApp) {
+    let pick = &mut app.pick;
+    let mut labels = Vec::new();
+    let mut sides = Vec::new();
+    for item in pick.selection.items() {
+        match item {
+            Item::Element(n) | Item::Node(n) => labels.push(u64::from(*n)),
+            Item::Face(f) => sides.push((u64::from(f.element), u64::from(f.face))),
+            Item::Edge(e) => sides.push((u64::from(e.element), u64::from(e.edge))),
+            Item::Geometry(_) => {}
+        }
+    }
+    pick.tool.ids = match pick.selection.filter() {
+        Some(Filter::Nodes | Filter::Elements) => crate::fields::format_labels(&labels),
+        Some(Filter::ElementFaces | Filter::ElementEdges) => crate::fields::format_sides(&sides),
+        _ => String::new(),
+    };
+    pick.tool.ids_generation = Some(pick.generation);
+    pick.tool.ids_missing.clear();
+    pick.tool.ids_error = None;
+}
+
 /// Why Create waits: the set needs a name and something picked.
 pub(crate) fn waits(app: &ModelApp) -> Option<&'static str> {
     let d = app.dialog.as_ref()?;
+    if app.pick.selection.capped() {
+        return Some("Selection too large. Split it into smaller groups.");
+    }
+    if app.pick.tool.by == By::Ids && (app.pick.tool.ids_error.is_some() || !app.pick.tool.ids_missing.is_empty()) {
+        return Some("Correct the invalid or missing IDs before saving.");
+    }
     let params: Value = serde_json::from_str(&d.text).unwrap_or(Value::Null);
     let named = params.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty());
     match (named, app.pick.selection.is_empty()) {
@@ -93,6 +158,7 @@ pub(crate) fn set_ids(app: &mut ModelApp, text: &str) {
             app.pick.tool.ids_missing = missing;
             app.pick.tool.ids_error = None;
             app.select(items, Mode::Replace);
+            app.pick.tool.ids_generation = Some(app.pick.generation);
         }
         Err(e) => {
             app.pick.tool.ids_missing.clear();
@@ -148,8 +214,7 @@ pub(crate) fn by_segment(app: &mut ModelApp, ui: &mut egui::Ui, with_ids: bool) 
     {
         app.pick.tool.by = *b;
         if *b == By::Ids {
-            let text = app.pick.tool.ids.clone();
-            set_ids(app, &text);
+            reflect_ids(app);
         }
     }
     response.response
@@ -419,7 +484,8 @@ pub(crate) fn pick_hint(app: &ModelApp) -> String {
         By::Box => format!("Drag a box around {what}."),
         _ => format!("Click {what}."),
     };
-    format!("{how} Shift adds, Cmd or Ctrl toggles; Esc clears the picks, then closes the form.")
+    let keys = if app.dialog.as_ref().is_some_and(|d| is_set_form(d.command)) { "Picks add to the group. Shift removes." } else { "Shift adds." };
+    format!("{how} {keys} Cmd or Ctrl toggles. Esc clears the picks, then closes the form.")
 }
 
 /// The picked box's lines: the count (with the cap when reached) and where the picks are and
@@ -469,8 +535,7 @@ fn picked_box(app: &mut ModelApp, ui: &mut egui::Ui) {
         return;
     }
     let lines = picked_lines(app);
-    let missing = (app.pick.tool.by == By::Ids && !app.pick.tool.ids_missing.is_empty()).then(|| missing_line(&app.pick.tool.ids_missing));
-    if picked_frame(ui, &lines, "set_form:picked", missing.as_deref()) {
+    if picked_frame(ui, &lines, "set_form:picked", None) {
         app.clear_selection();
     }
 }
@@ -506,6 +571,58 @@ pub(crate) fn offered_filter(app: &mut ModelApp) {
 pub(crate) fn small_label(ui: &mut egui::Ui, text: &str) {
     let k = solidcraft_theme::Tokens::get();
     ui.label(RichText::new(text).size(k.font_small).color(k.text_dim));
+}
+
+/// One local side per solid. Different local numbers and multiple faces on one
+/// element remain editable directly with El. faces and element:side IDs.
+fn group_region(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let selection = &app.pick.selection;
+    if !matches!(selection.filter(), Some(Filter::Elements | Filter::ElementFaces)) || waits(app).is_some() {
+        return;
+    }
+    let mut count = usize::MAX;
+    let mut side = None;
+    let mut mixed = false;
+    for item in selection.items() {
+        let (element, face) = match item {
+            Item::Element(e) => (*e, 0),
+            Item::Face(f) => (f.element, usize::from(f.face)),
+            _ => return,
+        };
+        let Some(e) = app.session.model.element(element).filter(|e| e.kind.dimension() == 3) else { return };
+        count = count.min(e.kind.faces().len());
+        mixed |= side.is_some_and(|s| s != face);
+        side = Some(face);
+    }
+    let Some(side) = side else { return };
+    if side != 0 {
+        kit::checkbox(ui, "Include parent elements", &mut app.pick.tool.include_elements).backing_on_hover_text(
+            "Use the faces for coupling and their elements for heat generation. A temperature condition includes all parent nodes.",
+        );
+    }
+    if mixed || side > count {
+        return;
+    }
+    let labels = ["Volume", "1", "2", "3", "4", "5", "6"];
+    let targets = ["group:volume", "group:face:1", "group:face:2", "group:face:3", "group:face:4", "group:face:5", "group:face:6"];
+    let (Some(labels), Some(targets)) = (labels.get(..=count), targets.get(..=count)) else { return };
+    if let Some(chosen) = crate::pick_form::options_row(ui, "Group by volume or local face", labels, targets, side)
+        && let Ok(face) = u8::try_from(chosen)
+    {
+        let items: Vec<_> = selection
+            .items()
+            .iter()
+            .filter_map(|i| {
+                let element = match i {
+                    Item::Element(e) => *e,
+                    Item::Face(f) => f.element,
+                    _ => return None,
+                };
+                Some(if face == 0 { Item::Element(element) } else { Item::Face(ElementFace { element, face }) })
+            })
+            .collect();
+        app.select(items, Mode::Replace);
+    }
 }
 
 /// Draw the form in the left column `bounds`, filling it with its buttons at its foot; returns
@@ -562,6 +679,9 @@ pub(crate) fn show(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Re
             small_label(ui, "By");
             // The bar places its segment by the response; the form needs no rect of it.
             let _ = by_segment(app, ui, true);
+            if app.pick.tool.by != By::Ids {
+                small_label(ui, "Add by default · Shift removes · Esc clears");
+            }
             if app.pick.tool.by == By::Ids {
                 let mut text = app.pick.tool.ids.clone();
                 let hint = if matches!(app.pick.filter, Filter::ElementFaces | Filter::ElementEdges) { "1-20:3, 25:1" } else { "1-40, 77, 80-96" };
@@ -572,7 +692,11 @@ pub(crate) fn show(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Re
                 if let Some(e) = &app.pick.tool.ids_error {
                     crate::fields::note(ui, &style, e, style.error);
                 }
+                if !app.pick.tool.ids_missing.is_empty() {
+                    crate::fields::note(ui, &style, &missing_line(&app.pick.tool.ids_missing), style.error);
+                }
             }
+            group_region(app, ui);
             small_label(ui, "Filter");
             filter_line(app, ui);
             ui.add_space(solidcraft_theme::Tokens::get().space_6);
@@ -608,8 +732,11 @@ pub(crate) fn show(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Re
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
     if closed || (action == kit::Action::Cancel && !(escape && escape_elsewhere)) {
         app.close_dialog();
-    } else if action == kit::Action::Ok && waits.is_none() && running.is_none() {
-        app.submit_dialog();
+    } else if action == kit::Action::Ok && running.is_none() {
+        sync(app);
+        if self::waits(app).is_none() {
+            app.submit_dialog();
+        }
     }
     shown.map(|r| r.response.rect)
 }

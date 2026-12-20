@@ -101,6 +101,11 @@ pub fn panel_key(tab: Tab, panel: &str) -> String {
 /// The empty icon master a coming-soon entry without art draws (no icon, as the design shows it).
 const NO_ICON: &str = "ui.blank";
 
+// Keep the full Constraints menu (including table generation and edits) available.
+const THERMAL_MENU: &str = "interactions/Thermal Couplings";
+const THERMAL_BUTTON: &str = "interaction.thermal";
+const THERMAL_ENTRIES: [&str; 3] = [THERMAL_BUTTON, "interaction.thermal.radiative", "model.conductivity_table.create"];
+
 /// The icon a button draws: the entry's own, or [`NO_ICON`] for a coming-soon entry (its greyed
 /// label and milestone badge say what it will be).
 fn icon_of(c: &Capability) -> &'static str {
@@ -168,6 +173,13 @@ struct State {
 }
 
 fn state(app: &ModelApp, c: &Capability) -> State {
+    if c.id == THERMAL_BUTTON {
+        return State {
+            enabled: true,
+            running: app.ui.menu.as_deref() == Some(THERMAL_MENU) || app.dialog.as_ref().is_some_and(|d| THERMAL_ENTRIES.contains(&d.command)),
+            tip: "Create an element group, a thermal coupling or a conductivity table.".into(),
+        };
+    }
     let missing = app.unavailable(c.id);
     State {
         enabled: c.command().is_some() && missing.is_none(),
@@ -282,9 +294,9 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
                         .zip(&widths)
                         .map(|(c, width)| ribbon::Button {
                             id: c.id,
-                            run: c.id,
+                            run: if c.id == THERMAL_BUTTON { THERMAL_MENU } else { c.id },
                             label: c.button_label(),
-                            name: c.label,
+                            name: if c.id == THERMAL_BUTTON { c.button_label() } else { c.label },
                             icon: icon_of(c),
                             size: ribbon::ButtonSize { width: width + extra, min_width: ribbon::BUTTON_MIN_WIDTH + extra },
                             enabled: of(c).is_some_and(|s| s.enabled),
@@ -341,8 +353,12 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
         };
         let out = ribbon::show(ui, &row, Rect::from_min_max(pos2(r.left(), top), r.max), &mut |_| None);
         // FieldCraft's part of each button: its hover text and milestone badge.
+        let mut thermal_anchor = None;
         for d in &out.buttons {
             let Some(c) = shown.get(d.group).and_then(|s| s.get(d.index)) else { continue };
+            if c.id == THERMAL_BUTTON {
+                thermal_anchor = Some((d.group, d.whole));
+            }
             let s = panels.get(d.group).and_then(|p| p.iter().position(|e| e.id == c.id)).and_then(|i| states.get(d.group)?.get(i));
             if let Some(m) = c.milestone() {
                 badge(ui.painter(), &t, d.whole, m);
@@ -369,8 +385,13 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
         let mut opened = None;
+        let mut thermal_opened = false;
         for action in &out.actions {
             match action {
+                ribbon::Action::Run { id, .. } if id == THERMAL_MENU => {
+                    app.toggle_menu(THERMAL_MENU);
+                    thermal_opened = true;
+                }
                 // A disabled button's click starts nothing: its tooltip already says why.
                 ribbon::Action::Run { id, .. } => match more_ids.iter().position(|m| m == id) {
                     Some(group) => {
@@ -389,6 +410,15 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
                 ribbon::Action::Menu { .. } | ribbon::Action::Drop { .. } => {}
             }
+        }
+        if let Some((group, anchor)) = thermal_anchor {
+            if let Some(entries) = panels.get(group)
+                && let Some(id) = dropdown(app, ui, THERMAL_MENU, entries, anchor, thermal_opened)
+            {
+                start = Some(id);
+            }
+        } else if app.ui.menu.as_deref() == Some(THERMAL_MENU) {
+            app.ui.menu = None;
         }
         for (group, anchor) in anchors {
             let (Some(entries), Some(key)) = (panels.get(group), keys.get(group)) else { continue };
@@ -572,7 +602,19 @@ fn dropdown(app: &mut ModelApp, ui: &egui::Ui, key: &str, entries: &'static [Cap
     if app.ui.menu.as_deref() != Some(key) {
         return None;
     }
-    let rows = rows(app, entries);
+    let mut rows = rows(app, entries);
+    if key == THERMAL_MENU {
+        rows.retain(|row| THERMAL_ENTRIES.contains(&row.id));
+        rows.push(Row {
+            id: "model.set.create",
+            label: "New Element Group…",
+            icon: "model.set.create",
+            note: String::new(),
+            enabled: app.unavailable("model.set.create").is_none(),
+            tip: "Pick elements or enter IDs. Choose a local face for a thermal interface.".into(),
+            entry: true,
+        });
+    }
     let out = open_menu(app, ui, key, dropdown_id(key), anchor, opened, || rows.iter().map(item).collect())?;
     // The first pass measures the menu unseen: its geometry is not where it will be drawn.
     if !out.sizing {
@@ -585,7 +627,11 @@ fn dropdown(app: &mut ModelApp, ui: &egui::Ui, key: &str, entries: &'static [Cap
             }
         }
     }
-    out.picked.and_then(|picked| rows.iter().find(|r| r.id == picked.id)).map(|r| r.id)
+    let id = out.picked.and_then(|picked| rows.iter().find(|r| r.id == picked.id))?.id;
+    if key == THERMAL_MENU && id == "model.set.create" && app.pick.selection.is_empty() {
+        app.pick.filter = crate::selection::Filter::Elements;
+    }
+    Some(id)
 }
 
 /// The toolbar as the control channel reports it: the workspaces and tabs, the current ones, the

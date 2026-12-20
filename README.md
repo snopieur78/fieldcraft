@@ -109,7 +109,8 @@ The same part also meshes all-hex automatically with the octree mesher (`mesh.he
   by Newton–Raphson with automatic increments — large deformation (total Lagrangian) on every
   solid element, follower pressure, finite- and small-strain plasticity sharing one return map
   with the explicit solver, rubber and thermal strain, with measured quadratic convergence; steady and
-  transient heat transfer and coupled thermal stress; explicit dynamics with plasticity, damage,
+  transient heat transfer with [conductive and radiative gap coupling](docs/manual/structural/heat-transfer.md#heat-transfer-across-a-gap)
+  and coupled thermal stress; explicit dynamics with plasticity, damage,
   erosion and rigid walls; D3Q19 lattice Boltzmann flow with forces on the part's faces. Results
   never depend on the thread count.
 - **Decks:** Abaqus, Nastran and LS-DYNA writers, each refusing by name what it cannot express.

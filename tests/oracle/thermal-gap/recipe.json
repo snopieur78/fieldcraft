@@ -1,0 +1,22 @@
+[
+ {"command":"model.units","params":{"system":"m-kg-s-N-Pa","temperature":"K"}},
+ {"command":"mesh.block","params":{"body":"Lower","kind":"hex8","corners":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,0.1],[1,0,0.1],[1,1,0.1],[0,1,0.1]],"divisions":[2,2,2],"faces":{"1":"bottom","2":"top"},"merge":0}},
+ {"command":"model.set.create","params":{"name":"Lower","geometry":[{"body":"Lower"}]}},
+ {"command":"model.set.create","params":{"name":"LowerEnd","geometry":[{"body":"Lower","face":"bottom"}]}},
+ {"command":"model.set.create","params":{"name":"LowerGap","geometry":[{"body":"Lower","face":"top"}]}},
+ {"command":"model.material.create","params":{"name":"Lower","elastic":{"type":"isotropic","young":1000,"poisson":0.3},"thermal":{"conductivity":1}}},
+ {"command":"model.section.create","params":{"name":"Lower","set":"Lower","material":"Lower","kind":{"type":"solid"}}},
+ {"command":"model.boundary_condition.create","params":{"name":"Lower","type":"temperature","target":{"set":"LowerEnd"},"value":483.01616240912176}},
+ {"command":"mesh.block","params":{"body":"Upper","kind":"hex8","corners":[[0,0,0.11],[1,0,0.11],[1,1,0.11],[0,1,0.11],[0,0,0.21000000000000002],[1,0,0.21000000000000002],[1,1,0.21000000000000002],[0,1,0.21000000000000002]],"divisions":[3,3,2],"faces":{"1":"bottom","2":"top"},"merge":0}},
+ {"command":"model.set.create","params":{"name":"Upper","geometry":[{"body":"Upper"}]}},
+ {"command":"model.set.create","params":{"name":"UpperEnd","geometry":[{"body":"Upper","face":"top"}]}},
+ {"command":"model.set.create","params":{"name":"UpperGap","geometry":[{"body":"Upper","face":"bottom"}]}},
+ {"command":"model.material.create","params":{"name":"Upper","elastic":{"type":"isotropic","young":1000,"poisson":0.3},"thermal":{"conductivity":2}}},
+ {"command":"model.section.create","params":{"name":"Upper","set":"Upper","material":"Upper","kind":{"type":"solid"}}},
+ {"command":"model.boundary_condition.create","params":{"name":"Upper","type":"temperature","target":{"set":"UpperEnd"},"value":345.9919187954391}},
+ {"command":"model.conductivity_table.create","params":{"name":"Layer","points":[[300,0.02],[500,0.06]]}},
+ {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"LowerGap","surface_b":"UpperGap","law":"layer","thickness_mode":"geometry","conductivity_mode":"table","conductivity_table":"Layer"}},
+ {"command":"interaction.thermal.radiative","params":{"name":"Radiation","surface_a":"LowerGap","surface_b":"UpperGap","emissivity_a":0.8,"emissivity_b":0.6}},
+ {"command":"model.step.create","params":{"name":"Heat","procedure":{"type":"heat_transfer"},"boundary_conditions":["Lower","Upper"],"loads":[]}},
+ {"command":"solve.heat","params":{"step":"Heat"},"id":"heat"}
+]

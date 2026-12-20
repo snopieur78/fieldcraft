@@ -730,6 +730,24 @@ pub static CATALOGUE: &[Capability] = &[
         &["interaction.tie.edit", "interaction.tie.delete"],
     ),
     ready_more(
+        "interaction.thermal",
+        "Conductive Thermal Coupling",
+        Interactions,
+        "Constraints",
+        "Conduct heat through a gap using direct conductance or a layer with constant or tabulated conductivity",
+        &["interaction.thermal.edit","interaction.thermal.delete"],
+    ).short("Thermal Couplings"),
+    ready_more(
+        "interaction.thermal.radiative", "Radiative Thermal Coupling", Interactions, "Constraints",
+        "Exchange radiation between two parallel diffuse gray surfaces, alone or alongside a conductive coupling",
+        &["interaction.thermal.radiative.edit","interaction.thermal.radiative.delete"],
+    ).row_only(),
+    ready_more(
+        "model.conductivity_table.create", "Conductivity Table", Interactions, "Constraints",
+        "Tabulate thermal conductivity against temperature and reuse it across gaps",
+        &["model.conductivity_table.generate", "model.conductivity_table.edit", "model.conductivity_table.delete"],
+    ).row_only(),
+    ready_more(
         "model.coupling.create",
         "Coupling",
         Interactions,

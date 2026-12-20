@@ -588,6 +588,15 @@ impl Model {
             }
         }
 
+        for (name, c) in &self.thermal_couplings {
+            for set in [&c.surface_a, &c.surface_b] {
+                let faces = &set_of(set).faces;
+                if faces.is_empty() || faces.iter().any(|f| self.elements.get(&f.element).is_none_or(|e| e.kind.dimension() != 3)) {
+                    d.error(format!("thermal coupling `{name}`"), format!("set `{set}` must contain solid element faces"));
+                }
+            }
+        }
+
         // Bonds join bodies of the design in the finite cell solve; a mesh is joined by ties.
         for name in self.bonds.keys() {
             d.error(

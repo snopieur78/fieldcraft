@@ -15,8 +15,8 @@
 //! it about the selection, the model point at the view centre or the centre of what is drawn.
 //!
 //! Selection ([`crate::selection`]): what a click would pick is highlighted under the pointer; a
-//! click selects it (Shift adds, Cmd/Ctrl adds or removes, a click on nothing clears), Escape
-//! clears. The selection bar (top centre) chooses what is picked and turns on box selection,
+//! group picks accumulate, Shift removes, Cmd/Ctrl toggles and Escape clears.
+//! The selection bar (top centre) chooses what is picked and turns on box selection,
 //! where a left drag selects the visible nodes, element faces or elements inside the box. A
 //! right click offers a set made from the selection, and on a datum or a partition's cut face
 //! that item's menu ([`crate::menu`]), as its browser row does.
@@ -103,7 +103,7 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
         && response.clicked()
         && let Some(at) = response.interact_pointer_pos()
     {
-        click(app, at, rect, mode(ui.input(|i| i.modifiers)));
+        click(app, at, rect, mode(app, ui.input(|i| i.modifiers)));
     }
     if !external && !app.capturing {
         hover(app, &response);
@@ -297,12 +297,18 @@ fn probe_at(app: &mut ModelApp, at: Pos2, rect: Rect) {
     }
 }
 
-/// How a click with these modifier keys changes the selection: Cmd/Ctrl adds or removes, Shift
-/// adds, a plain click replaces.
-fn mode(m: egui::Modifiers) -> Mode {
-    if m.command || m.ctrl {
+/// Build groups one pick at a time, also when picking mesh elements before
+/// opening the form. Keep plain clicks for probes and other tools.
+fn mode(app: &ModelApp, m: egui::Modifiers) -> Mode {
+    let accumulate = match &app.dialog {
+        Some(d) => crate::set_form::is_set_form(d.command),
+        None => !app.results_drawn() && matches!(app.pick.filter, Filter::Elements | Filter::ElementFaces),
+    };
+    if accumulate && m.shift {
+        Mode::Remove
+    } else if m.command || m.ctrl {
         Mode::Toggle
-    } else if m.shift {
+    } else if accumulate || m.shift {
         Mode::Add
     } else {
         Mode::Replace
@@ -324,7 +330,7 @@ fn box_drag(app: &mut ModelApp, ui: &egui::Ui, response: &egui::Response) {
         && let Some((a, b)) = app.pick.dragging.take()
         && a.distance(b) > 3.0
     {
-        app.select_box(a, b, mode(ui.input(|i| i.modifiers)));
+        app.select_box(a, b, mode(app, ui.input(|i| i.modifiers)));
     }
 }
 
@@ -334,7 +340,7 @@ fn node_drag(app: &mut ModelApp, ui: &egui::Ui, response: &egui::Response, boxin
     if response.drag_started_by(egui::PointerButton::Primary)
         && app.moving_nodes()
         && !boxing
-        && mode(ui.input(|i| i.modifiers)) == Mode::Replace
+        && mode(app, ui.input(|i| i.modifiers)) == Mode::Replace
         && let Some(at) = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos())
     {
         app.node_move_grab(at);
@@ -1227,9 +1233,34 @@ pub fn to_screen(app: &ModelApp, p: Vec3) -> Option<Pos2> {
 
 #[cfg(test)]
 mod tests {
-    use super::{click, cpu_size};
+    use super::{click, cpu_size, mode};
     use crate::ModelApp;
     use crate::selection::Mode;
+
+    #[test]
+    fn element_picks_accumulate_and_shift_only_removes() {
+        use crate::selection::{Filter, Item};
+        use egui::Modifiers;
+        let mut app = ModelApp::new(fieldcraft_engine::Session::default());
+        app.pick.filter = Filter::Elements;
+        assert_eq!(mode(&app, Modifiers::NONE), Mode::Add);
+        assert_eq!(mode(&app, Modifiers::SHIFT), Mode::Remove);
+        for command in ["model.set.create", "model.set.edit"] {
+            app.open_form(command, serde_json::json!({"name":"Heater"}));
+            let mut pick = |ids: &[u32], keys| app.select(ids.iter().copied().map(Item::Element), mode(&app, keys));
+            pick(&[1], Modifiers::NONE);
+            pick(&[2], Modifiers::NONE);
+            pick(&[2, 3], Modifiers::NONE);
+            pick(&[1, 4], Modifiers::SHIFT);
+            assert_eq!(app.pick.selection.params(), serde_json::json!({"elements":[2,3]}));
+            app.clear_selection();
+            app.pick.filter = Filter::ElementFaces;
+            assert_eq!(mode(&app, Modifiers::SHIFT), Mode::Remove);
+            assert_eq!(mode(&app, Modifiers::COMMAND), Mode::Toggle);
+        }
+        app.open_form("mesh.node.relax", serde_json::json!({}));
+        assert_eq!(mode(&app, Modifiers::NONE), Mode::Replace);
+    }
 
     /// On a results plot a plain click probes and leaves the selection alone (its fill would hide
     /// the contours being probed); Shift still selects, without probing (A4-7). A plain click on

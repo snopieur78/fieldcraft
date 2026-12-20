@@ -1946,6 +1946,8 @@ pub const RENAME: &[Field] = &[
             ("coupling", "Coupling"),
             ("contact", "Contact"),
             ("tie", "Tie"),
+            ("thermal_coupling", "Thermal coupling"),
+            ("conductivity_table", "Conductivity table"),
             ("point_mass", "Point mass"),
             ("spring", "Spring"),
             ("connector", "Connector"),
@@ -2130,6 +2132,67 @@ pub const CONTACT_EDIT: &[Field] = &[
     PENALTY,
     PENETRATION,
 ];
+const SIDE_A: Field = reference("surface_a", "Surface A", C::Set).help("Face set on the first solid. Positive power leaves this side.").req();
+const SIDE_B: Field =
+    reference("surface_b", "Surface B", C::Set).help("Opposing face set. Both planes must be fully covered, with separate nodes.").req();
+const CONDUCTANCE: Field =
+    above_zero("conductance", "Direct conductance", D::FilmCoefficient).help("Fixed conductance per unit area, independent of the distance.");
+const GAP_THICKNESS: Field =
+    above_zero("thickness", "Layer thickness", D::Length).help("Thickness e used in λ/e. It may differ from the geometric gap.");
+const GAP_K: Field = above_zero("conductivity", "Constant λ", D::Conductivity).help("Temperature-independent layer conductivity.");
+const GAP_TABLE: Field = reference("conductivity_table", "λ(T) table", C::ConductivityTable)
+    .help("Shared conductivity at the local mean temperature. Create a Conductivity Table under Interactions.");
+const EPS_A: Field = above("emissivity_a", "Emissivity A", D::None, 0., 1.)
+    .help("Emissivity of surface A for parallel diffuse gray surfaces with unit view factor.")
+    .req();
+const EPS_B: Field = above("emissivity_b", "Emissivity B", D::None, 0., 1.).help("Emissivity of surface B, above zero and at most one.").req();
+const GAP: Field = num("max_gap", "Legacy gap limit", D::Length).help("For old scripts only. No longer limits separation.");
+const LAW: Field = choice("law", "Conductance law", &[("direct", "Direct"), ("layer", "λ/e")])
+    .def("\"direct\"")
+    .help("Specify the conductance directly or derive it from layer conductivity and thickness.");
+const THICKNESS_MODE: Field = choice("thickness_mode", "Thickness mode", &[("geometry", "From geometry"), ("manual", "User defined")])
+    .def("\"geometry\"")
+    .help("Measure the gap at each solve or specify an independent thickness.");
+const K_MODE: Field = choice("conductivity_mode", "Conductivity", &[("constant", "Constant"), ("table", "Variable")])
+    .def("\"constant\"")
+    .help("Use a fixed conductivity or a shared temperature-dependent table.");
+const fn gap_fields(name: Field) -> [Field; 11] {
+    [name, SIDE_A, SIDE_B, GAP, LAW, CONDUCTANCE, THICKNESS_MODE, GAP_THICKNESS, K_MODE, GAP_K, GAP_TABLE]
+}
+pub const THERMAL_CREATE: &[Field] = &gap_fields(NAME);
+pub const THERMAL_EDIT: &[Field] =
+    &gap_fields(reference("name", "Conductive coupling", C::ThermalCoupling).help("Choose the conductive coupling to edit.").req());
+pub const THERMAL_DELETE: &[Field] = existing!("Conductive coupling", C::ThermalCoupling);
+pub const RADIATIVE_CREATE: &[Field] = &[NAME, SIDE_A, SIDE_B, GAP, EPS_A, EPS_B];
+pub const RADIATIVE_EDIT: &[Field] = &[
+    reference("name", "Radiative coupling", C::RadiativeThermalCoupling).help("Choose the radiative coupling to edit.").req(),
+    SIDE_A,
+    SIDE_B,
+    GAP,
+    EPS_A,
+    EPS_B,
+];
+pub const RADIATIVE_DELETE: &[Field] = existing!("Radiative coupling", C::RadiativeThermalCoupling);
+
+const TABLE_ROWS: Field =
+    table("points", "Conductivity λ(T)", D::ConductivityCurve, &["Temperature", "Conductivity"], fieldcraft_model::curves::MAX_POINTS)
+        .help("Increasing absolute temperatures and positive conductivities. Linear between points and constant beyond the ends.")
+        .req();
+pub const TABLE_CREATE: &[Field] = &[NAME, TABLE_ROWS];
+pub const TABLE_EDIT: &[Field] =
+    &[reference("name", "Table", C::ConductivityTable).help("Changes all couplings using this table.").req(), TABLE_ROWS];
+pub const TABLE_DELETE: &[Field] = existing!("Conductivity table", C::ConductivityTable);
+pub const TABLE_GENERATE: &[Field] = &[
+    NAME,
+    text("formula", "λ(T) in W/(m·K)")
+        .help("T is always in kelvin. Use +, -, *, /, ^, parentheses, exp, ln or sqrt. The resulting points can be edited.")
+        .hint("0.02 + 0.0001*(T-250)")
+        .req(),
+    num("start", "First temperature", D::Temperature).help("First sample, at or above absolute zero.").req(),
+    num("end", "Last temperature", D::Temperature).help("Last sample, above the first temperature.").req(),
+    int("count", "Samples", 2, fieldcraft_model::curves::MAX_POINTS as i64).help("Equally spaced points including both endpoints.").req(),
+];
+
 pub const TIE: &[Field] = &[
     NAME,
     reference("main", "Main surface", C::Set).help("The surface the secondary is tied to; usually the coarser mesh.").req(),

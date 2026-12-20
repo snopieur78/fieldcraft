@@ -3,6 +3,7 @@
 mod block;
 pub(crate) mod bond_find;
 mod cells;
+mod conductivity;
 mod contact;
 mod cyclic;
 pub(crate) mod datum;
@@ -228,6 +229,16 @@ pub static ALL: &[CommandSpec] = &[
     contact::TIE,
     contact::TIE_EDIT,
     contact::TIE_DELETE,
+    contact::THERMAL,
+    contact::THERMAL_EDIT,
+    contact::THERMAL_DELETE,
+    contact::RADIATIVE,
+    contact::RADIATIVE_EDIT,
+    contact::RADIATIVE_DELETE,
+    conductivity::CREATE,
+    conductivity::EDIT,
+    conductivity::DELETE,
+    conductivity::GENERATE,
     contact::BOND,
     contact::BOND_EDIT,
     contact::BOND_DELETE,

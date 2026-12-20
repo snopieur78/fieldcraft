@@ -2,7 +2,9 @@
 
 `solve.heat` computes steady or transient heat conduction in solid elements: temperatures, heat
 flux and the heat flow at prescribed temperatures, under surface fluxes, convection, radiation to
-the surroundings and internal heat sources. A coupled temperature–displacement step solves the steady conduction and then the
+the surroundings and internal heat sources. [Thermal couplings](#heat-transfer-across-a-gap)
+transfer heat between independently meshed solids by conduction, radiation or both.
+The gap needs no volume elements. A coupled temperature–displacement step solves the steady conduction and then the
 static equilibrium of the thermal strains it causes; a static step can also take temperatures
 directly as loads. Conduction uses the Galerkin form with the solid elements' shape functions and
 the generalized trapezoidal method in time; thermal strain enters every solid, 2D and truss
@@ -14,7 +16,8 @@ element as an equivalent load.
 | **Step procedure** | `{"type": "heat_transfer", "transient"}`; `{"type": "coupled_temperature_displacement"}`; temperature loads in `static`, `buckle`, `nonlinear_static` and `explicit_dynamic` steps |
 | **Solver** | `crates/solver` (CPU, f64), sparse Cholesky |
 | **Method** | Galerkin conduction (Zienkiewicz, Taylor & Zhu 2013, §3.2 and ch. 7; Hughes 2000, ch. 1, §8.1); generalized trapezoidal integration (Hughes 2000, §8.2); radiation by Newton's method (Incropera et al. 2011, §1.2.3 and §12.6 for the gray surface to large surroundings) |
-| **Verified by** | `tie-heat-series`, `tie-heat-series-quadratic`, `radiation-plate`, `radiation-lumped-cube`, `j2-heated-bar`, `nl-thermal-expansion`; `crates/solver/tests/thermal.rs`, `quadratic_ties.rs`, `radiation.rs`, `plane.rs` (thermal), `hybrid.rs` (thermal); `nafems-le11` pending |
+| **Gap exchange** | `interaction.thermal`, `interaction.thermal.radiative`, `model.conductivity_table.create`, `model.conductivity_table.generate`. Layer conductivity uses Picard updates. The radiation correction uses a symmetric slope and the residual uses the fourth-power flux. |
+| **Verified by** | [`thermal-gap`](../../../tests/oracle/thermal-gap/), `tie-heat-series`, `tie-heat-series-quadratic`, `radiation-plate`, `radiation-lumped-cube`, `j2-heated-bar`, `nl-thermal-expansion`; `crates/solver/tests/thermal.rs`, `thermal_coupling.rs`, `quadratic_ties.rs`, `radiation.rs`, `plane.rs` (thermal), `hybrid.rs` (thermal); `nafems-le11` pending |
 
 ## Synopsis
 
@@ -73,6 +76,31 @@ Material properties: `thermal.conductivity` (k, or [kx, ky, kz] along the global
 the [material library](material-library.md) adds cited ones. Mechanical boundary conditions and
 loads are ignored by heat transfer steps.
 
+### Element groups for thermal zones
+
+Open **Interactions → Thermal Couplings → New Element Group…** or **Geometry → Regions → Set**.
+The browser lists the saved names under **Groups (Sets)**. Edit a group there to update the
+region used by every definition that names it.
+
+1. Choose **Elements** and click or drag a box. Picks accumulate. Hold Shift to remove
+   items, Ctrl or Cmd to toggle them, or press Esc to clear the selection.
+   Switch to **Ids** to review or change the list, for example `12-16, 23`. Correct any missing
+   numbers before saving.
+2. Keep **Volume** for a heat source. To define an interface, choose the local face number
+   and check the highlighted area. Face numbering follows each element's node order. Where
+   local numbers differ, use **El. faces** and pick the faces directly or type `12-16:2, 23:4`.
+3. Give the group a name and create it. For a coupling, repeat on the opposing surface and
+   choose the two groups as **Surface A** and **Surface B**. Their planar patches must cover
+   one another. The meshes can have different subdivisions.
+
+**Include parent elements** saves both the faces and their elements in one group. Coupling
+and surface flux use the faces. A heat source uses the elements and takes power per unit
+volume. A prescribed temperature acts on **all nodes** of the group, including those on
+the other side of each parent element. Leave the option off to prescribe just the face nodes.
+
+Numbered groups belong to the current mesh. Review them after remeshing. For a whole CAD
+face that should follow a remesh, use a geometry face instead.
+
 ## Theory
 
 ### Conduction
@@ -113,8 +141,8 @@ r(T) = ∫ N ε σ (T⁴ − T_amb⁴) dA,   J(T) = ∂r/∂T = ∫ N Nᵀ 4 ε 
 with T = Σ N T_j at the face's points (the consistent form of the film; a point below 0 K is
 taken as 0 K) and σ = 5.670374419 × 10⁻⁸ W/(m²·K⁴) (the model is SI, so it applies as it is). The
 temperatures are absolute: the model stores kelvin whatever the display shows. The surface is
-gray and sees only the surroundings, a large enclosure at T_amb: radiation between the model's
-own surfaces (view factors) is not modelled. The term is nonlinear, so each solve is Newton's
+gray and sees the surroundings at T_amb. For two surfaces in the model use a
+[thermal coupling](#heat-transfer-across-a-gap). The ambient term is nonlinear, so each solve is Newton's
 method, K T + r(T) = f linearised about the last iterate Tᵏ:
 
 ```text
@@ -156,14 +184,13 @@ mean of its nodal temperatures (linear between table points, the end value outsi
 the system is assembled, factored and solved again until no temperature moves by more than
 10⁻¹⁰ of the largest, at most 100 solves for a steady step or for each increment (fully
 implicit: the properties at the end of the increment). The steady step starts from the
-constants, each increment from the previous one's temperatures; a run that stops at the cap,
-or whose temperatures leave a table the step reads (a steady step reads the conductivity
-alone), says so in its warnings. With radiation as well, both nonlinearities share one loop:
-each Newton iteration first takes the properties at the last temperatures (reassembling K and C),
+constants and each increment from the previous one's temperatures. A run that reaches the cap
+without convergence stops with an error. Temperatures outside a table's range produce a warning.
+With radiation as well, both nonlinearities share one loop.
+Each Newton iteration first takes the properties at the last temperatures (reassembling K and C),
 then linearises the radiation there, and the solve ends when the heat balances (the radiation's
 criterion above) and the properties have settled (the 10⁻¹⁰ above), within the radiation's 50
-iterations; radiation still out of balance then is "did not converge", properties still moving a
-warning. With k linear in T across a slab held at T₀ and T₁, the
+iterations. Failure of either criterion stops the calculation. With k linear in T across a slab held at T₀ and T₁, the
 Kirchhoff transform θ = ∫k dT is linear in x (Carslaw and Jaeger 1959, §1.7) and linear elements
 reproduce it exactly at the nodes: `crates/solver/tests/temperature_dependent.rs` checks this with
 the library's EN 1993-1-2 steel curve (20 to 700 C, the profile sagging 45 K below the straight
@@ -199,6 +226,163 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
 
 ![Coupled temperature–displacement step](../../media/manual/structural-heat-transfer-2.svg)
 
+## Heat transfer across a gap
+
+Open **Interactions → Thermal Couplings** and select **Conductive Thermal Coupling** or
+**Radiative Thermal Coupling**. Choose two face sets on
+separately meshed solids. Select the coupling under **Interactions** to
+highlight both sets. The highlight follows the selected faces while editing.
+**Geometric gap** shows the measured normal distance between their planes in
+display units. The distance is read-only. Only a layer using **From geometry**
+uses it for the heat transfer coefficient.
+
+For a fixed conductance, choose **Direct** under **Conductance law**. Here is
+an example in the metre–kilogram–second system.
+
+```json
+{"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","law":"direct","conductance":4}}
+```
+
+The coupling applies to every heat solve, including the thermal part of a coupled
+step. Use `interaction.thermal.edit` with the full definition to change it or
+`interaction.thermal.delete` with its name to remove it. For radiation the equivalent commands are
+`interaction.thermal.radiative.edit` and `interaction.thermal.radiative.delete`. The two sides retain
+independent temperatures. At each point, power per area from A to B equals
+h (T_A − T_B). A 1 m² interface held at 573.15 K and 323.15 K with h = 4 W/(m² K)
+transfers 1 000 W. A loses 1 000 W and B gains 1 000 W. Older scripts can still supply
+`max_gap`. This parameter no longer limits separation. Check the highlighted
+pair when revisiting a model that relied on that limit.
+
+Each side must be planar, with consistently oriented linear triangles or
+quadrilaterals. Their outward normals must oppose each other and their projections
+must coincide fully. Different mesh densities are allowed. The solver rejects
+overlapping faces on one side, a repeated mechanism, faces already in a tie and shared nodes.
+It integrates both shape functions on each overlap and adds ∫ h bᵀ b dA to K,
+where b = [N_A, −N_B]. This symmetric term vanishes for equal temperatures.
+At steady state at least one thermal boundary must anchor each connected group.
+Deck export refuses steps that require this coupling.
+
+### Conducting layers and shared conductivity tables
+
+For a massless layer, choose **λ/e** under **Conductance law**.
+
+- **Thickness mode → From geometry** uses the current mesh at each solve.
+  This default requires a positive distance.
+- **Thickness mode → User defined** enables **Layer thickness**. The entered
+  thickness remains fixed when the geometry changes. Coincident surfaces with
+  distinct nodes can use this mode or a direct conductance.
+- **Conductivity → Constant** enables **Constant λ** and displays the resulting
+  **Calculated conductance**. With λ = 0.04 W/(m·K) and a 2 mm gap, the automatic
+  value is 20 W/(m²·K). A user-defined thickness of 20 mm gives 2 W/(m²·K).
+- **Conductivity → Variable** enables **λ(T) table**. The coefficient depends
+  on the local mean temperature and is evaluated during the solve.
+
+Only the visible physical inputs are submitted. Existing layers with an
+explicit thickness reopen in **User defined** mode. In scripts, choose
+`law` and provide the inputs for that row. The three examples below assume
+SI display units and a measured gap of 2 mm.
+
+| Conductance law | Command parameters | Conductive coefficient |
+| --- | --- | --- |
+| Direct | `"law":"direct","conductance":4` | 4 W/(m²·K) |
+| Layer from geometry | `"law":"layer","thickness_mode":"geometry","conductivity":0.04` | 20 W/(m²·K) |
+| User-defined layer | `"law":"layer","thickness_mode":"manual","thickness":0.02,"conductivity":0.04` | 2 W/(m²·K) |
+
+For either layer, replace `"conductivity":0.04` with
+`"conductivity_mode":"table","conductivity_table":"Gas"` to reference the table below.
+
+Use **Interactions → Thermal Couplings → Conductivity Table** to enter 2–256
+[temperature, conductivity] rows in display units. Temperatures must strictly
+increase and conductivity must be positive. The solver interpolates linearly
+and holds the first or last value outside the table. Every coupling that names
+the table shares it. Editing its points invalidates the dependent results.
+Renaming updates the references. Remove those references before deleting the table.
+
+Use **Interactions → Constraints → Generate Conductivity Table** to sample a formula on an evenly
+spaced temperature interval. The limits follow the display units. Within the
+formula, T always means kelvin and the output is always W/(m·K). Use decimal or
+scientific numbers, T, parentheses, +, − (typed as `-`), *, /, ^, exp, ln and
+sqrt. Multiplication must be explicit. Powers associate to the right. The model
+stores editable samples. The solver interpolates these samples, so use enough
+points for a curved law. These two alternatives give the same illustrative
+linear table. Choose one and substitute measured values for a real gas.
+
+```json
+{"command":"model.conductivity_table.create","params":{"name":"Gas","points":[[300,0.02],[400,0.04],[500,0.06]]}}
+```
+
+```json
+{"command":"model.conductivity_table.generate","params":{"name":"Gas","start":300,"end":500,"count":3,"formula":"0.02 + 0.0002*(T-300)"}}
+```
+
+### Parallel plates and combined exchange
+
+Create a **Radiative Thermal Coupling** and enter **both** emissivities in (0, 1].
+For a vacuum, use this object alone. For parallel paths create a separate
+**Conductive Thermal Coupling** on the same two named face sets. Give each
+object a distinct name. Each can be edited, renamed or removed independently.
+An ambient radiation load on the same faces adds a separate heat sink.
+
+```json
+[
+  {"command":"interaction.thermal","params":{"name":"Gap","surface_a":"HotFace","surface_b":"ColdFace","law":"layer","thickness_mode":"geometry","conductivity_mode":"table","conductivity_table":"Gas"}},
+  {"command":"interaction.thermal.radiative","params":{"name":"Infrared","surface_a":"HotFace","surface_b":"ColdFace","emissivity_a":0.8,"emissivity_b":0.6}}
+]
+```
+
+Each pair accepts one object per mechanism. The editor displays the
+**Effective emissivity** for the selected pair of emissivities. The order of the sets may be reversed. The common
+result uses the conductive object's A → B orientation and reports both
+names, the component powers and the total over a single overlap. Reusing
+faces in other pairs, aliases or ties is rejected.
+
+At each overlap quadrature point, the two shape functions interpolate T_A
+and T_B in kelvin. The large parallel diffuse-gray plates have a unit view
+factor and a nonparticipating medium between them (Bergman et al.,
+*Fundamentals of Heat and Mass Transfer*, 7th ed., chs. 3 and 13).
+
+```text
+T_m   = (T_A + T_B) / 2
+h_cond = λ(T_m) / e                  or the direct conductance
+ε_eff = 1 / (1/ε_A + 1/ε_B − 1)
+h_rad = ε_eff σ (T_A + T_B) (T_A² + T_B²)
+q_AB  = (h_cond + h_rad) (T_A − T_B)
+```
+
+The factored expression stays defined at equal temperatures. Each contribution
+enters the two bodies with opposite signs. The iteration freezes λ at the
+current mean (Picard). The two partial derivatives of the radiative flux
+have different magnitudes, 4 ε_eff σ T_A³ and 4 ε_eff σ T_B³. Their maximum
+gives a symmetric conductance for the correction, preserving the Cholesky
+solve. Convergence is checked against the actual flux in every free equation
+using the same residual and round-off criteria as ambient radiation. In a
+transient solve both endpoints contribute with the step's θ weights.
+Exhausting the iteration limit returns an error.
+
+### Check a combined interface
+
+The [thermal gap example](../../../tests/oracle/thermal-gap/recipe.json) has a 1 m² interface,
+a 10 mm gap and different meshes on each side. Run it from the repository root.
+
+```sh
+cargo run -p fieldcraft-cli -- run tests/oracle/thermal-gap/recipe.json
+cargo run -p fieldcraft-testkit --bin oracle -- --case thermal-gap --no-write
+```
+
+The first command runs the model. The second checks all five quantities against
+the [analytical values](../../../tests/oracle/thermal-gap/expected.json).
+Only the outer slab faces have prescribed temperatures. The interface temperatures
+are 425 K and 375 K, giving a mean of 400 K and λ = 0.04 W/(m·K).
+Conduction transfers 200 W and radiation adds 380.162 W. In **Results**, read
+the total of 580.162 W under **Internal transfer A → B**. Either slab sees
+this power with the opposite sign to the other, so it cancels in the assembly balance.
+
+If you replace a prescribed temperature with a surface heat flux, include the
+load in the step's **Active in step** selection. Keep a thermal anchor for a
+steady solve. For a uniform flux over area A, the applied power is the flux
+in W/m² multiplied by A in m². Check the applied power in `heat_flows.loads`
+before interpreting the temperature contours.
+
 ## Algorithm
 
 `solve.heat`:
@@ -213,7 +397,7 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
    temperatures (a node held at two values is refused, naming both), the nested dissection order,
    the reduction checked against the factor budget. Every temperature prescribed: "every
    temperature is prescribed; there is nothing to solve".
-4. **Assemble** K (with films), C for a transient step (an element without density and specific
+4. **Assemble** K (with films and thermal couplings), C for a transient step (an element without density and specific
    heat is refused, naming it), f; in element label order.
 5. **Factor** the reduced K (steady) or C + θΔt K (transient) by Cholesky. A singular one is
    reported as "the temperature is undetermined at node N: no temperature boundary condition,
@@ -227,7 +411,7 @@ alike; isotropic expansion only ([Explicit dynamics](explicit-dynamics.md)).
    every k-th increment, the last always kept. A non-finite temperature is refused as
    ill-conditioned.
 7. **Recover.** Heat flux at the integration points and averaged at the nodes, at the end of the
-   step; reactions; the heat each load carries in; for a steady step, a warning when the heat
+   step, reactions and the heat each load carries in. The solver warns when the heat
    supplied and removed differ by more than 10⁻⁶ of the gross heat flows.
 
 A coupled step runs steps 2–6 (steady) inside `solve.static` and then the
@@ -244,8 +428,26 @@ A coupled step runs steps 2–6 (steady) inside `solve.static` and then the
 | `min_temperature`, `max_temperature` | `{node, value}` at the end of the step |
 | `heat_supplied` | fluxes, sources, convection and radiation at the end temperatures (Σ f − K T − r) |
 | `heat_removed` | the total reaction heat flow; in a steady state it cancels `heat_supplied` |
-| `heat_flows` | `loads` (per heat load: `name`, `type`, `heat` into the body, negative out), `reactions`, `imbalance` |
+| `heat_flows` | Final `loads` (positive into the body), `reactions`, `imbalance`, optional `transfers` and `last_increment` |
 | `warnings` | |
+
+The results panel lists internal transfers separately. Each `transfers` entry gives the
+coupling name, both surface names, the overlap area and signed `power_a_to_b` at
+the end of the step. Internal transfers contribute zero net external power.
+For nonlinear couplings, `conductive_power` and `radiative_power` give the
+two signed contributions. `h_cond`, `h_rad` and `h_total` are area averages.
+For nonuniform temperatures use the integrated powers directly. A product
+of averages generally gives a different answer.
+
+In transient heat, `last_increment` gives the duration, θ, weighted external power
+`supplied`, storage rate `stored` and the energy change `energy` over **that increment**.
+The storage rate is the sum of C (T_end − T_start) / Δt, using the capacity from
+the converged system. It is a discrete balance, including when specific heat varies.
+Loads at the end of the step remain instantaneous. The balance uses the same
+weights as the solve, θ at the end and 1 − θ at the beginning. Its residual
+is `supplied + reactions − stored`. At steady state storage is zero.
+Older transient results without storage data show an unavailable imbalance
+until the step is solved again.
 
 The stored result has per frame the nodal temperatures and times, and at the end the nodal and
 integration-point heat flux and the nodal reactions. `solve.probe` gives `temperature`,
@@ -350,11 +552,13 @@ clamps the legend at 100 MPa (deformation scale 173).
   transfer and coupled steps.
 - Shells and beams take no thermal strain (a warning says so in static steps).
 - Coupled steps are steady and one way; transient coupled analysis is not implemented.
-- Radiation goes to the surroundings only: faces do not exchange radiation with each other (no
-  view factors, no enclosures), surfaces are gray and the emissivity is constant.
+- Radiation supports an ambient load and pairs of parallel diffuse-gray surfaces
+  with constant emissivities and unit view factor. There is no enclosure solver,
+  visibility calculation or participating gas model.
 - Properties are constant in temperature unless the material has `temperature_dependent` tables
-  (conductivity tables are isotropic); no contact conductance (ties are
-  perfect conductors); conductivity along the global axes only.
+  (conductivity tables are isotropic). Ties are perfect conductors. Thermal couplings
+  use prescribed layer properties independent of contact pressure and motion. Conductivity
+  follows the global axes only.
 - Transient steps use fixed, equal increments (at most 100 000).
 - Ties in heat transfer take linear and quadratic solid faces (tet4, tet10, wedge6, hex8, hex20,
   including mixed pairs).
@@ -367,6 +571,10 @@ clamps the legend at 100 MPa (deformation scale 173).
 | File | Contents |
 |---|---|
 | `crates/engine/src/cmd/solve.rs` | `HEAT` spec, `run_heat`; `run_static` for coupled steps |
+| `crates/model/src/thermal_coupling.rs` | Surface pairs, shared conductivity tables and validation |
+| `crates/engine/src/cmd/contact.rs`, `crates/engine/src/cmd/conductivity.rs` | Coupling commands, table editing and formula sampling |
+| `crates/ui-egui/src/thermal_form.rs` | Active inputs and previews in display units |
+| `crates/solver/src/heat/interface.rs` | Gap measurement, overlap integration, nonlinear fluxes and signed transfers |
 | `crates/solver/src/heat.rs` | `HeatMesh`, `solve_heat`, `run` (steady and θ-method), `temperatures_at`, `fluxes`, `load_flows`, `MAX_TEMPERATURE_VALUES` |
 | `crates/fem/src/heat.rs` | `Conduction` (conductivity, capacity, source, flux), `face_weights`, `face_film`, `HEAT_DOFS` |
 | `crates/solver/src/analysis.rs` | `static_on`: the coupled step's temperatures and thermal loads |
@@ -374,6 +582,14 @@ clamps the legend at 100 MPa (deformation scale 173).
 | `crates/fem/src/element.rs`, `plane.rs`, `truss.rs`, `hybrid.rs` | `thermal_load`, `stresses_with` |
 | `crates/model/src/steps.rs` | `Transient` and its validation, `MAX_HEAT_INCREMENTS` |
 | `crates/engine/src/results.rs` | `heat_flows` |
+
+Verification of conductance and non-matching meshes is in
+`crates/solver/tests/thermal_coupling.rs`. For two 0.1 m slabs of unit area and
+unit conductivity, the thermal resistance is 0.1 + 1/4 + 0.1 K/W. A 250 K
+difference between the **outer** faces gives 555.556 W through each slab.
+The [thermal gap oracle](../../../tests/oracle/thermal-gap/) uses two different
+slab conductivities. The freely solved interface temperatures are 425 and 375 K.
+Conduction transfers 200 W and radiation transfers 380.162 W across 1 m².
 
 ## References
 

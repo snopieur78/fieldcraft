@@ -124,8 +124,13 @@ pub(crate) fn fluid_step(format: &'static str, step: &str) -> Error {
     Error::Unsupported { format, what: format!("fluid step `{step}` (solve it with solve.fluid; write the structural steps only)") }
 }
 
-/// Every writer's first check: the model has no fluid step.
-pub(crate) fn refuse_fluid(format: &'static str, model: &Model) -> Result<()> {
+/// Reject physics the writers cannot represent, after step selection.
+pub(crate) fn check_step_support(format: &'static str, model: &Model) -> Result<()> {
+    if model.steps().iter().any(|s| s.procedure.is_thermal())
+        && let Some(name) = model.thermal_couplings().keys().next()
+    {
+        return Err(Error::Unsupported { format, what: format!("thermal coupling `{name}`") });
+    }
     match model.steps().iter().find(|s| s.procedure.is_fluid()) {
         Some(step) => Err(fluid_step(format, &step.name)),
         None => Ok(()),

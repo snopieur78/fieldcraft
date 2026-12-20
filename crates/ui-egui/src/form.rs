@@ -651,7 +651,11 @@ impl Form<'_> {
         };
         let mut next = current.clone();
         let mut changed = false;
-        let unit = f.unit_label(self.cx.units);
+        // The conductivity table puts each unit in its own column heading.
+        let unit = match f.kind {
+            Kind::Points { dim: schema::Dim::ConductivityCurve, .. } => None,
+            _ => f.unit_label(self.cx.units),
+        };
         // Up to three components share a line when each still shows a value such as -12000
         // whole; otherwise each takes a line of its own.
         let gap = 3.0;
@@ -1296,10 +1300,18 @@ impl Form<'_> {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     ui.add_space(remove_w - gap);
-                    for c in columns {
+                    for (i, c) in columns.iter().enumerate() {
+                        let heading = match f.dim() {
+                            Some(dim @ schema::Dim::ConductivityCurve) => dim.resolve(None, i).map(|q| {
+                                let symbol = if i == 0 { "T" } else { "λ" };
+                                format!("{symbol} [{}]", self.cx.units.symbol(q))
+                            }),
+                            _ => None,
+                        }
+                        .unwrap_or_else(|| caption(c));
                         ui.allocate_ui_with_layout(egui::vec2(cell, 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.set_width(cell);
-                            ui.add(egui::Label::new(RichText::new(caption(c)).small().color(self.style.dim)).truncate());
+                            ui.add(egui::Label::new(RichText::new(heading).small().color(self.style.dim)).truncate());
                         });
                     }
                 });
@@ -1712,7 +1724,8 @@ fn options_fit(ui: &mut Ui, label: &str, labels: &[&str], index: usize, path: &s
 /// or a drop-down whose longest choice would be cut there.
 fn stacked(ui: &Ui, f: &Field, label_width: f32) -> bool {
     match f.kind {
-        Kind::RefChoices(..) => true,
+        Kind::RefChoices(..) | Kind::Points { dim: schema::Dim::ConductivityCurve, .. } => true,
+        Kind::Text if f.key == "formula" => true,
         Kind::Choice(options) if f.key != "field" => {
             let font = egui::TextStyle::Button.resolve(ui.style());
             // The drop-down's text sits between its padding and its chevron, a square of its height.

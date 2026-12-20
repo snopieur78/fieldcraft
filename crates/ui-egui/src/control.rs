@@ -508,7 +508,7 @@ pub fn handle(app: &mut ModelApp, ctx: &egui::Context, req: &ControlRequest) -> 
                     return err("`params` must be an object of the form's fields");
                 }
                 if let Some(d) = app.dialog.as_mut() {
-                    d.text = params.to_string();
+                    d.text = crate::thermal_form::prepare(d.command, params.clone()).to_string();
                 }
             }
             // The form's Target row: the viewport's selection into the parameters.

@@ -1,0 +1,27 @@
+[
+  {"command":"model.units","params":{"system":"m-kg-s-N-Pa","temperature":"°C"}},
+  {"command":"mesh.block","params":{"body":"Barre-A","kind":"hex8","merge":0,"divisions":[10,2,2],
+    "corners":[[0,0,0],[0.1,0,0],[0.1,0.02,0],[0,0.02,0],[0,0,0.02],[0.1,0,0.02],[0.1,0.02,0.02],[0,0.02,0.02]],
+    "faces":{"6":"Chaud","4":"Interface"}}},
+  {"command":"mesh.block","params":{"body":"Barre-B","kind":"hex8","merge":0,"divisions":[10,4,4],
+    "corners":[[0.105,0,0],[0.205,0,0],[0.205,0.02,0],[0.105,0.02,0],[0.105,0,0.02],[0.205,0,0.02],[0.205,0.02,0.02],[0.105,0.02,0.02]],
+    "faces":{"6":"Interface","4":"Froid"}}},
+  {"command":"model.set.create","params":{"name":"Barre-A","geometry":[{"body":"Barre-A"}]}},
+  {"command":"model.set.create","params":{"name":"Barre-B","geometry":[{"body":"Barre-B"}]}},
+  {"command":"model.set.create","params":{"name":"Chaud","geometry":[{"body":"Barre-A","face":"Chaud"}]}},
+  {"command":"model.set.create","params":{"name":"Froid","geometry":[{"body":"Barre-B","face":"Froid"}]}},
+  {"command":"model.set.create","params":{"name":"Interface-A","faces":[{"element":10,"face":4},{"element":20,"face":4},{"element":30,"face":4},{"element":40,"face":4}]}},
+  {"command":"model.set.create","params":{"name":"Interface-B","faces":[
+    {"element":41,"face":6},{"element":51,"face":6},{"element":61,"face":6},{"element":71,"face":6},
+    {"element":81,"face":6},{"element":91,"face":6},{"element":101,"face":6},{"element":111,"face":6},
+    {"element":121,"face":6},{"element":131,"face":6},{"element":141,"face":6},{"element":151,"face":6},
+    {"element":161,"face":6},{"element":171,"face":6},{"element":181,"face":6},{"element":191,"face":6}]}},
+  {"command":"model.material.create","params":{"name":"Conducteur","thermal":{"conductivity":20}}},
+  {"command":"model.section.create","params":{"name":"Section-A","set":"Barre-A","material":"Conducteur","kind":{"type":"solid"}}},
+  {"command":"model.section.create","params":{"name":"Section-B","set":"Barre-B","material":"Conducteur","kind":{"type":"solid"}}},
+  {"command":"model.boundary_condition.create","params":{"name":"Chaud","type":"temperature","target":{"set":"Chaud"},"value":100}},
+  {"command":"model.boundary_condition.create","params":{"name":"Froid","type":"temperature","target":{"set":"Froid"},"value":20}},
+  {"command":"interaction.thermal","params":{"name":"Jonction","surface_a":"Interface-A","surface_b":"Interface-B","law":"direct","conductance":100}},
+  {"command":"model.step.create","params":{"name":"Thermique","procedure":{"type":"heat_transfer"},"boundary_conditions":["Chaud","Froid"],"loads":[]}},
+  {"command":"solve.heat","params":{"step":"Thermique"}}
+]

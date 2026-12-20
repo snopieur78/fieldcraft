@@ -800,6 +800,8 @@ impl Model {
             couplings: _,
             contacts,
             ties,
+            thermal_couplings,
+            conductivity_tables,
             bonds,
             cyclic_symmetries,
             masses,
@@ -838,6 +840,24 @@ impl Model {
             each(&mut rp.xyz, Q::Length, f);
         }
         contacts.values_mut().for_each(|c| c.friction.quantities(f));
+        for c in thermal_couplings.values_mut() {
+            f(Q::Length, &mut c.max_gap);
+            if let Some(h) = &mut c.conductance {
+                f(Q::HeatTransferCoefficient, h);
+            }
+            if let Some(e) = &mut c.thickness {
+                f(Q::Length, e);
+            }
+            if let Some(k) = &mut c.conductivity {
+                f(Q::ThermalConductivity, k);
+            }
+        }
+        for table in conductivity_tables.values_mut() {
+            for [t, k] in &mut table.0 {
+                f(Q::Temperature, t);
+                f(Q::ThermalConductivity, k);
+            }
+        }
         for t in ties.values_mut() {
             if let Some(p) = &mut t.position_tolerance {
                 f(Q::Length, p);
@@ -963,6 +983,8 @@ impl Model {
         keep_map(&self.sections, &c.sections, &b.sections, &mut out.sections);
         keep_map(&self.reference_points, &c.reference_points, &b.reference_points, &mut out.reference_points);
         keep_map(&self.contacts, &c.contacts, &b.contacts, &mut out.contacts);
+        keep_map(&self.thermal_couplings, &c.thermal_couplings, &b.thermal_couplings, &mut out.thermal_couplings);
+        keep_map(&self.conductivity_tables, &c.conductivity_tables, &b.conductivity_tables, &mut out.conductivity_tables);
         keep_map(&self.ties, &c.ties, &b.ties, &mut out.ties);
         keep_map(&self.bonds, &c.bonds, &b.bonds, &mut out.bonds);
         keep_map(&self.cyclic_symmetries, &c.cyclic_symmetries, &b.cyclic_symmetries, &mut out.cyclic_symmetries);

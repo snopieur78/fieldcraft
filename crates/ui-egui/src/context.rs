@@ -518,6 +518,8 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
     let given = params.as_object().unwrap_or(&no_params);
     let by_size = crate::pick_form::by_size(ui, form_id, spec.form.unwrap_or(&[]), given);
     let mut hidden = crate::pick_form::hidden(spec.id, target, given);
+    hidden.extend(crate::thermal_form::hidden(spec.id, given));
+    let thermal = crate::thermal_form::Preview::new(ui, form_id, session, spec_id, given);
     if size_line.is_some() {
         hidden.extend(crate::mesher_form::hidden_main(spec.form.unwrap_or(&[])));
     }
@@ -533,6 +535,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
     let mid_card = mid.then(|| crate::midsurface_form::card(proposed.as_deref(), given, &units, &words));
     // Run waits for the picks with a plain hint; the fields the card draws itself say nothing.
     let waits = crate::pick_form::waits(spec.id, target, given, by_size)
+        .or_else(|| thermal.as_ref().and_then(|preview| preview.waits))
         .or_else(|| size_line.as_ref().and_then(|_| crate::mesher_form::waits(given)))
         .or_else(|| hex_card.as_ref().and_then(|c| c.waits))
         .or_else(|| mid_card.as_ref().filter(|_| proposed.is_some()).and_then(|c| c.waits))
@@ -676,6 +679,10 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         units: &units,
                         names: &|c| {
                             let mut names = session.names(c);
+                            if c == fieldcraft_engine::schema::Collection::Set {
+                                let accepts = crate::thermal_form::accepts_group(spec_id, given);
+                                names.retain(|name| session.model.set(name).is_some_and(&accepts));
+                            }
                             if c == fieldcraft_engine::schema::Collection::Set
                                 && let Some(p) = &pending
                                 && !names.contains(p)
@@ -697,16 +704,22 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         chosen: &chosen,
                     };
                     // An edge seed's Constraint row sits between its division and its bias.
-                    let (first, rest) = match fields.iter().position(|f| f.key == "bias").filter(|_| divides) {
+                    let (first, rest) = match fields.iter().position(|f| (divides && f.key == "bias") || (thermal.is_some() && f.key == "max_gap")) {
                         Some(i) => fields.split_at(i),
                         None => (fields, &[][..]),
                     };
                     let mut out = crate::form::show(ui, t, &cx, first, &mut obj);
+                    if let Some(preview) = &thermal {
+                        preview.distance(ui);
+                    }
                     if divides {
                         rows_changed |= crate::pick_form::constraint_row(ui, fields, &mut obj);
                     }
                     if !rest.is_empty() {
                         merge(&mut out, crate::form::show(ui, t, &cx, rest, &mut obj));
+                    }
+                    if let Some(preview) = &thermal {
+                        preview.coefficient(ui);
                     }
                     if hex {
                         rows_changed |= crate::mesher_form::method_changed(&mut obj, crate::mesher_form::chosen(given));
@@ -770,6 +783,10 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         browse = true;
                     }
                     if out.changed || rows_changed {
+                        if thermal.is_some() {
+                            crate::thermal_form::normalize(spec_id, &mut obj);
+                            ui.ctx().request_repaint();
+                        }
                         // A load's region stays when its type moves the set between target and `set`.
                         let old = serde_json::from_str(&d.text).unwrap_or(Value::Null);
                         d.text = crate::selection::carry_region(d.command, &old, &Value::Object(obj)).to_string();

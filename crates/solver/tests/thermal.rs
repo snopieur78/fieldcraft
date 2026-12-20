@@ -537,3 +537,65 @@ fn steady_heat_refuses_amplitudes() {
     let e = solve_heat(&g.model, None, &Limits::default()).unwrap_err().to_string();
     assert!(e.contains("boundary condition `end` follows amplitude `a`") && e.contains("no time"), "{e}");
 }
+
+fn unit_cube(theta: f64) -> Grid {
+    let mut g = grid([1, 1, 1], ElementKind::Hex8, |p| p);
+    let transient = Transient { initial_temperature: 300.0, end_time: 1.0, increment: 1.0, theta };
+    g.define(iso(1.0, 0.3), Some(1.0), full(), Procedure::HeatTransfer { transient: Some(transient) });
+    thermal(&mut g, iso(1.0, 0.3), Some(1.0), Thermal { specific_heat: Some(1.0), ..conductor(1.0) });
+    g
+}
+
+#[test]
+fn final_source_and_flux_use_the_final_amplitude() {
+    let mut g = unit_cube(0.5);
+    g.face_set("end", |p| near(p[0], 1.0));
+    g.load("source", Load::HeatSource { set: "all".into(), power: 10.0 });
+    g.load("flux", Load::SurfaceFlux { set: "end".into(), flux: 4.0 });
+    g.model
+        .add_amplitude(
+            "half",
+            Amplitude::Tabular { points: vec![AmplitudePoint { time: 0.0, value: 0.0 }, AmplitudePoint { time: 1.0, value: 0.5 }] },
+        )
+        .unwrap();
+    for name in ["source", "flux"] {
+        g.model.set_load_amplitude(name, Some("half")).unwrap();
+    }
+    let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    assert!((r.applied_total - 7.0).abs() < 1e-10);
+    let b = r.last_increment.unwrap();
+    assert!((b.supplied - 3.5).abs() < 1e-10 && (b.stored - 3.5).abs() < 1e-10);
+    assert_eq!(r.loads.len(), 2);
+    for l in &r.loads {
+        assert!((l.heat - if l.name == "source" { 5.0 } else { 2.0 }).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn weighted_reactions_close_the_last_increment() {
+    // One x-linear element. With the left end held, the free end's row
+    // is (1/3 + θ) ΔT = 5. The mean temperature rises by ΔT/2.
+    for theta in [0.5, 1.0] {
+        let mut g = unit_cube(theta);
+        hold(&mut g, "cold", 300.0, |p| near(p[0], 0.0));
+        g.load("source", Load::HeatSource { set: "all".into(), power: 10.0 });
+        let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        let b = r.last_increment.unwrap();
+        let stored = 2.5 / (1.0 / 3.0 + theta);
+        assert!((b.stored - stored).abs() < 1e-10);
+        assert!((r.reaction_total + 10.0 - stored).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn oscillating_specific_heat_stops_at_the_first_unconverged_increment() {
+    // Uniform heating by 10 J in a unit cube alternates between 310 and 301 K.
+    let mut g = unit_cube(1.0);
+    let mut m = g.model.material("Mat").unwrap().clone();
+    m.temperature_dependent =
+        Some(TemperatureDependent { specific_heat: Some(TemperatureTable(vec![[302.0, 1.0], [309.0, 10.0]])), ..Default::default() });
+    g.model.replace_material("Mat", m).unwrap();
+    g.load("source", Load::HeatSource { set: "all".into(), power: 10.0 });
+    let err = solve_heat(&g.model, None, &Limits::default()).unwrap_err();
+    assert!(matches!(err,fieldcraft_solver::Error::NotConverged(ref s) if s.contains("increment 1") && s.contains("properties")), "{err}");
+}

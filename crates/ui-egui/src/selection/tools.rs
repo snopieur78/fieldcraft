@@ -84,6 +84,10 @@ pub struct Tool {
     pub ids_missing: Vec<String>,
     /// Why the typed text is not labels.
     pub ids_error: Option<String>,
+    /// Selection last reflected in the Ids field, including changes made in the viewport.
+    pub ids_generation: Option<u64>,
+    /// Save a face group's parent elements too, for volumetric sources.
+    pub include_elements: bool,
     /// The form opening whose members were read into the selection.
     pub loaded: Option<u64>,
 }
@@ -100,6 +104,8 @@ impl Default for Tool {
             ids: String::new(),
             ids_missing: Vec::new(),
             ids_error: None,
+            ids_generation: None,
+            include_elements: false,
             loaded: None,
         }
     }

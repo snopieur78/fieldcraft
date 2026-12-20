@@ -418,6 +418,8 @@ mod tests {
         let nodes = s.result("Bend").unwrap().nodes().to_vec();
         let count = nodes.len();
         let heat = fieldcraft_solver::HeatResult {
+            last_increment: None,
+            transfers: vec![],
             step: "Bend".into(),
             nodes,
             times: vec![0.0, 1.0],

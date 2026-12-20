@@ -268,3 +268,20 @@ fn a_badly_conditioned_plate_still_converges() {
         assert!((t - want).abs() < 1e-6 * want, "x {}: {t} vs {want}", x(p[0]));
     }
 }
+
+#[test]
+fn uniform_radiation_start_cannot_bypass_a_colder_prescribed_face() {
+    let mut g = grid([1, 1, 1], ElementKind::Hex8, |p| p);
+    g.define(iso(1.0, 0.3), None, full(), Procedure::HeatTransfer { transient: None });
+    conductor(&mut g, None, None);
+    g.node_set("cold", |p| near(p[0], 0.0));
+    g.bc("fixed", BoundaryCondition::Temperature { target: Target::Set("cold".into()), value: 300.0 });
+    g.face_set("hot", |p| near(p[0], 1.0));
+    g.load("room", Load::Radiation { set: "hot".into(), ambient: 400.0, emissivity: 0.5 });
+    let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    for label in g.nodes_where(|p| near(p[0], 0.0)) {
+        assert_eq!(temperature_at(&r, label), 300.0);
+    }
+    assert!(r.reaction_total < 0.0);
+    assert!((r.applied_total + r.reaction_total).abs() < 1e-8);
+}
