@@ -165,16 +165,24 @@ pub fn face_film(xyz: &[[f64; 3]], film: f64) -> Result<Matrix> {
 /// film's ∫ N Nᵀ). A point temperature below zero is taken as zero, so the tangent stays
 /// positive semi-definite while a Newton iterate passes through it.
 pub fn face_radiation(xyz: &[[f64; 3]], t: &[f64], es: f64, ambient: f64) -> Result<(Vec<f64>, Matrix)> {
+    let a4 = ambient.powi(4);
+    face_exchange(xyz, t, |temp| {
+        let tp = temp.max(0.0);
+        (es * (tp.powi(4) - a4), 4.0 * es * tp.powi(3))
+    })
+}
+
+/// Integrate outward flux and its temperature linearization at the same face quadrature
+/// points. A constitutive law receives the interpolated local surface temperature.
+pub fn face_exchange(xyz: &[[f64; 3]], t: &[f64], law: impl Fn(f64) -> (f64, f64)) -> Result<(Vec<f64>, Matrix)> {
     if t.len() != xyz.len() {
         return Err(Error::Invalid(format!("a face of {} nodes has {} temperatures", xyz.len(), t.len())));
     }
     let mut loss = vec![0.0; xyz.len()];
     let mut m = Matrix::zeros(xyz.len());
-    let a4 = ambient.powi(4);
     each_face_point(xyz, |n, w| {
-        let tp = n.iter().zip(t).map(|(n, t)| n * t).sum::<f64>().max(0.0);
-        let q = es * (tp.powi(4) - a4);
-        let h = 4.0 * es * tp.powi(3);
+        let tp = n.iter().zip(t).map(|(n, t)| n * t).sum::<f64>();
+        let (q, h) = law(tp);
         for (i, a) in n.iter().enumerate() {
             if let Some(l) = loss.get_mut(i) {
                 *l += w * a * q;
@@ -184,6 +192,9 @@ pub fn face_radiation(xyz: &[[f64; 3]], t: &[f64], es: f64, ambient: f64) -> Res
             }
         }
     })?;
+    if !loss.iter().chain(&m.data).all(|x| x.is_finite()) {
+        return Err(Error::Invalid("surface heat exchange or its tangent is not finite".into()));
+    }
     Ok((loss, m))
 }
 

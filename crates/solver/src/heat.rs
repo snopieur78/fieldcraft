@@ -2,7 +2,7 @@
 //! convection, radiation to an ambient and internal heat sources.
 //!
 //! Every node of the solid elements carries one temperature ([`fieldcraft_fem::heat::HEAT_DOFS`]).
-//! The conductivity K (with the convection films) and capacity C are assembled on the node
+//! The conductivity K (including constant films) and capacity C are assembled on the node
 //! graph in element label order ([`fieldcraft_fem::heat`]); prescribed temperatures are
 //! eliminated with the ties (each secondary node's temperature follows the main nodes' with the
 //! displacement tie's mortar weights, [`crate::tie`]), the free ones numbered by nested
@@ -20,6 +20,10 @@
 //!   value at the end of each increment (only the prescribed part of the right-hand side changes,
 //!   so the factor is kept). A steady step has no time and refuses amplitudes.
 //!
+//! - **Solar flux** contributes the absorbed irradiance averaged exactly over each time
+//!   increment. **Variable convection** adds ∫ N h(T,t)(T − T_air) dA to the same residual
+//!   as radiation, with the local temperature at each quadrature point. The laws and their
+//!   references are in [`fieldcraft_model::heat_load`].
 //! - **Radiation** to an ambient, a heat loss r(T) = ∫ N ε σ (T⁴ − T_amb⁴) dA from each node of
 //!   the faces, is nonlinear: each solve (the steady one, or each increment, with r weighted by
 //!   θ as K is) runs Newton's method on it, r(T) ≈ r(Tᵏ) + J (T − Tᵏ) with the tangent
@@ -59,12 +63,12 @@ use std::borrow::Cow;
 
 use fieldcraft_fem::element::{Extrapolation, extrapolation};
 use fieldcraft_fem::frame::norm;
-use fieldcraft_fem::heat::{Conduction, PointFlux, face_film, face_radiation, face_weights};
+use fieldcraft_fem::heat::{Conduction, PointFlux, face_exchange, face_film, face_radiation, face_weights};
 use fieldcraft_fem::mortar::face_area_vector;
 use fieldcraft_fem::{DofKind, DofLayout, DofSet};
 use fieldcraft_model::{
-    ElementKind, Load, Model, Procedure, Resolved, STEFAN_BOLTZMANN, SectionKind, Step, TEMPERATURE_DOF, TableRange, TemperatureDependent,
-    TemperatureTable,
+    ElementKind, FilmLaw, Load, Model, Procedure, Resolved, STEFAN_BOLTZMANN, SectionKind, SolarProfile, Step, TEMPERATURE_DOF, TableRange,
+    TemperatureDependent, TemperatureTable,
 };
 
 use crate::cholesky::{Factor, FactorError, UpperColumns};
@@ -284,7 +288,7 @@ pub struct ElementFlux {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LoadFlow {
     pub name: String,
-    /// `surface_flux`, `convection`, `radiation` or `heat_source`.
+    /// `solar_flux`, `surface_flux`, `convection`, `radiation` or `heat_source`.
     pub kind: String,
     /// Heat per time into the body (negative: out of it).
     pub heat: f64,
@@ -400,49 +404,77 @@ impl HeatResult {
     }
 }
 
-/// The assembled heat system of a step: conductivity (with films), capacity when transient,
-/// the heat supplied, and the faces that radiate.
-struct HeatSystem {
+/// Solar irradiance is prescribed on the face plane. Keep sparse nodal areas, not
+/// one full vector per load. Integrate the illuminated part of each increment exactly.
+struct Sun<'a> {
+    profile: &'a SolarProfile,
+    weights: Vec<(usize, f64)>,
+}
+
+impl Sun<'_> {
+    fn add(&self, rhs: &mut [f64], flux: f64) {
+        for &(i, w) in &self.weights {
+            if let Some(v) = rhs.get_mut(i) {
+                *v += w * flux;
+            }
+        }
+    }
+}
+
+struct HeatSystem<'a> {
     k: Csr,
     c: Option<Csr>,
     f: Vec<f64>,
-    radiation: Vec<RadiatingFace>,
+    exchange: Vec<ExchangeFace<'a>>,
+    sun: Vec<Sun<'a>>,
     /// The heat supplied by the loads following each amplitude (by amplitude name), apart from
     /// `f`: it acts times a(t).
     scaled: std::collections::BTreeMap<String, Vec<f64>>,
 }
 
-/// A face radiating to an ambient: its element, node indices and coordinates, ε σ, the
-/// ambient temperature and its area.
-struct RadiatingFace {
+/// Nonlinear ambient exchange. Radiation has εσ > 0, variable convection a film law.
+struct ExchangeFace<'a> {
     label: u32,
     nodes: Vec<usize>,
     xyz: Vec<[f64; 3]>,
+    film: Option<&'a FilmLaw>,
     es: f64,
     ambient: f64,
     area: f64,
 }
 
-/// The faces of heat load `name` when it is a radiation (none otherwise).
-fn radiating_faces(model: &Model, resolved: &Resolved, mesh: &HeatMesh, name: &str, load: &Load) -> Result<Vec<RadiatingFace>> {
-    let Load::Radiation { emissivity, ambient, .. } = load else { return Ok(Vec::new()) };
+fn exchange_faces<'a>(model: &Model, resolved: &Resolved, mesh: &HeatMesh, name: &str, load: &'a Load) -> Result<Vec<ExchangeFace<'a>>> {
+    let (film, es, ambient) = match load {
+        Load::Radiation { emissivity, ambient, .. } => (None, emissivity * STEFAN_BOLTZMANN, *ambient),
+        Load::Convection { law, sink, .. } => (Some(law), 0., *sink),
+        _ => return Ok(Vec::new()),
+    };
     load_faces(model, resolved, mesh, name, load)?
         .into_iter()
         .map(|(label, nodes, xyz)| {
             let area = face_weights(&xyz).map_err(|e| Error::element(label, e))?.iter().sum();
-            Ok(RadiatingFace { label, nodes, xyz, es: emissivity * STEFAN_BOLTZMANN, ambient: *ambient, area })
+            Ok(ExchangeFace { label, nodes, xyz, film, es, ambient, area })
         })
         .collect()
 }
 
-/// The heat each node loses by radiation at temperatures `t`; with `tangent` = (M, s), also
-/// s J(T) added into M (the conduction's pattern) and J(T) T returned.
-fn radiate(faces: &[RadiatingFace], layout: &DofLayout, t: &[f64], mut tangent: Option<(&mut Csr, f64)>) -> Result<(Vec<f64>, Vec<f64>)> {
+/// Nodal losses at one endpoint. With a tangent, add s J(T) to M and return J(T) T.
+fn exchange(
+    faces: &[ExchangeFace<'_>],
+    layout: &DofLayout,
+    t: &[f64],
+    time: f64,
+    mut tangent: Option<(&mut Csr, f64)>,
+) -> Result<(Vec<f64>, Vec<f64>)> {
     let mut loss = vec![0.0; t.len()];
     let mut jt = vec![0.0; if tangent.is_some() { t.len() } else { 0 }];
     for face in faces {
         let te: Vec<f64> = face.nodes.iter().map(|n| t.get(*n).copied().unwrap_or(0.0)).collect();
-        let (l, mut m) = face_radiation(&face.xyz, &te, face.es, face.ambient).map_err(|e| Error::element(face.label, e))?;
+        let (l, mut m) = match face.film {
+            Some(law) => face_exchange(&face.xyz, &te, |temp| law.loss(None, temp, face.ambient, time)),
+            None => face_radiation(&face.xyz, &te, face.es, face.ambient),
+        }
+        .map_err(|e| Error::element(face.label, e))?;
         let mt = m.mul_vec(&te);
         for (k, n) in face.nodes.iter().enumerate() {
             if let Some(x) = loss.get_mut(*n) {
@@ -460,7 +492,7 @@ fn radiate(faces: &[RadiatingFace], layout: &DofLayout, t: &[f64], mut tangent: 
     Ok((loss, jt))
 }
 
-fn assemble(model: &Model, resolved: &Resolved, mesh: &HeatMesh, graph: &NodeGraph, step: &Step, transient: bool) -> Result<HeatSystem> {
+fn assemble<'a>(model: &'a Model, resolved: &Resolved, mesh: &HeatMesh, graph: &NodeGraph, step: &Step, transient: bool) -> Result<HeatSystem<'a>> {
     let layout = &mesh.layout;
     let mut k = graph.zero_matrix(layout);
     let mut c = transient.then(|| graph.zero_matrix(layout));
@@ -503,7 +535,8 @@ fn assemble(model: &Model, resolved: &Resolved, mesh: &HeatMesh, graph: &NodeGra
     }
     let mut f = vec![0.0; layout.dofs()];
     let mut scaled: std::collections::BTreeMap<String, Vec<f64>> = std::collections::BTreeMap::new();
-    let mut radiation = Vec::new();
+    let mut exchange = Vec::new();
+    let mut sun = Vec::new();
     let add = |f: &mut [f64], nodes: &[usize], v: &[f64]| {
         for (n, x) in nodes.iter().zip(v) {
             if let Some(y) = f.get_mut(*n) {
@@ -513,6 +546,9 @@ fn assemble(model: &Model, resolved: &Resolved, mesh: &HeatMesh, graph: &NodeGra
     };
     for name in &step.loads {
         let load = model.load(name).ok_or_else(|| Error::Invalid(format!("load `{name}` is missing")))?;
+        if load.needs_heat_time() && !transient {
+            return Err(Error::Invalid(format!("load `{name}` needs a transient heat transfer step")));
+        }
         let faces = || load_faces(model, resolved, mesh, name, load);
         // Where the load's heat goes: `f`, or its amplitude's own vector.
         let supplied: &mut Vec<f64> = match model.load_amplitude(name) {
@@ -526,7 +562,19 @@ fn assemble(model: &Model, resolved: &Resolved, mesh: &HeatMesh, graph: &NodeGra
                     add(supplied.as_mut_slice(), &idx, &w.iter().map(|w| w * flux).collect::<Vec<_>>());
                 }
             }
-            Load::Convection { film, sink, .. } => {
+            Load::SolarFlux { absorptivity, profile, .. } => {
+                let mut source = Sun { profile, weights: Vec::new() };
+                for (label, idx, xyz) in faces()? {
+                    let weights = face_weights(&xyz).map_err(|e| Error::element(label, e))?;
+                    source.weights.extend(idx.into_iter().zip(weights.into_iter().map(|w| w * absorptivity)));
+                }
+                if let SolarProfile::Constant { flux } = profile {
+                    source.add(supplied, *flux);
+                } else {
+                    sun.push(source);
+                }
+            }
+            Load::Convection { film: Some(film), sink, .. } => {
                 for (label, idx, xyz) in faces()? {
                     let at = |e| Error::element(label, e);
                     add_block(&mut k, layout, &idx, DofSet::TEMPERATURE, &face_film(&xyz, *film).map_err(at)?.data)?;
@@ -534,7 +582,7 @@ fn assemble(model: &Model, resolved: &Resolved, mesh: &HeatMesh, graph: &NodeGra
                     add(supplied.as_mut_slice(), &idx, &w.iter().map(|w| w * film * sink).collect::<Vec<_>>());
                 }
             }
-            Load::Radiation { .. } => radiation.extend(radiating_faces(model, resolved, mesh, name, load)?),
+            Load::Convection { .. } | Load::Radiation { .. } => exchange.extend(exchange_faces(model, resolved, mesh, name, load)?),
             Load::HeatSource { set, power } => {
                 for label in resolved.sets.get(set).map(|s| s.elements.as_slice()).unwrap_or_default() {
                     let e = mesh.element(*label).ok_or_else(|| Error::Invalid(format!("load `{name}`: element {label} is not a solid element")))?;
@@ -549,7 +597,7 @@ fn assemble(model: &Model, resolved: &Resolved, mesh: &HeatMesh, graph: &NodeGra
     for block in mesh.interfaces.iter().flat_map(|i| &i.blocks) {
         add_block(&mut k, layout, &block.nodes, DofSet::TEMPERATURE, &block.matrix)?;
     }
-    Ok(HeatSystem { k, c, f, radiation, scaled })
+    Ok(HeatSystem { k, c, f, exchange, sun, scaled })
 }
 
 /// The element faces of heat load `name`'s set: each face's element, node indices and
@@ -587,15 +635,21 @@ fn load_flows(model: &Model, resolved: &Resolved, mesh: &HeatMesh, step: &Step, 
                 }
             }
             // h Σ w_j (T∞ − T_j): the film matrix's columns sum to h w_j (Σ N = 1).
-            Load::Convection { film, sink, .. } => {
+            Load::Convection { film: Some(film), sink, .. } => {
                 for (label, idx, xyz) in load_faces(model, resolved, mesh, name, load)? {
                     let w = face_weights(&xyz).map_err(|e| Error::element(label, e))?;
                     heat += film * w.iter().zip(&idx).map(|(w, i)| w * (sink - t.get(*i).copied().unwrap_or(*sink))).sum::<f64>();
                 }
             }
-            Load::Radiation { .. } => {
-                let faces = radiating_faces(model, resolved, mesh, name, load)?;
-                heat -= radiate(&faces, &mesh.layout, t, None)?.0.iter().sum::<f64>();
+            Load::SolarFlux { absorptivity, profile, .. } => {
+                let flux = absorptivity * profile.value(time);
+                for (label, _, xyz) in load_faces(model, resolved, mesh, name, load)? {
+                    heat += flux * face_weights(&xyz).map_err(|e| Error::element(label, e))?.iter().sum::<f64>();
+                }
+            }
+            Load::Convection { .. } | Load::Radiation { .. } => {
+                let faces = exchange_faces(model, resolved, mesh, name, load)?;
+                heat -= exchange(&faces, &mesh.layout, t, time, None)?.0.iter().sum::<f64>();
             }
             Load::HeatSource { set, power } => {
                 for label in resolved.sets.get(set).map(|s| s.elements.as_slice()).unwrap_or_default() {
@@ -688,6 +742,8 @@ struct IncrementStart {
     /// K T_n + r_n − f_n, at the same conductivity as the final solve.
     residual: Vec<f64>,
     supplied: f64,
+    /// Difference between the integrated sunlight and θ-weighted instantaneous readings.
+    solar_correction: f64,
     theta: f64,
     dt: f64,
 }
@@ -796,7 +852,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
     if let Some(t) = &taken {
         mesh.update(t);
     }
-    let HeatSystem { k, c, f, radiation, scaled: supplied } = assemble(model, resolved, &mesh, &graph, step, transient.is_some())?;
+    let HeatSystem { k, c, f, exchange: boundary, sun, scaled: supplied } = assemble(model, resolved, &mesh, &graph, step, transient.is_some())?;
     if (transient.is_none() || c.is_none()) && !(supplied.is_empty() && followed.is_empty()) {
         return Err(Error::Invalid(
             "heat loads or temperatures that follow an amplitude need a transient heat transfer step: a steady one has no time".into(),
@@ -806,7 +862,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
     let supplied: Vec<(&fieldcraft_model::Amplitude, Vec<f64>)> =
         supplied.into_iter().filter_map(|(a, g)| model.amplitude(&a).map(|a| (a, g))).collect();
     let n = mesh.labels.len();
-    let mut p = Problem { model, resolved, step, limits, graph, mesh, eqs, radiation, k, c, f, taken, factored: None, entries: 0 };
+    let mut p = Problem { model, resolved, step, limits, graph, mesh, eqs, boundary, time: 0., k, c, f, taken, factored: None, entries: 0 };
     let mut start = None;
     let (times, frames, rate, nonlinear_loss) = match transient.filter(|_| p.c.is_some()) {
         Some(tr) => {
@@ -814,7 +870,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
             let dt = tr.end_time / steps as f64;
             let every = (steps.saturating_mul(n) / MAX_TEMPERATURE_VALUES.max(1)).saturating_add(1);
             let mut t = vec![tr.initial_temperature; n];
-            let mut nonlinear_loss = radiate(&p.radiation, &p.mesh.layout, &t, None)?.0;
+            let mut nonlinear_loss = exchange(&p.boundary, &p.mesh.layout, &t, 0., None)?.0;
             for gap in p.mesh.interfaces.iter().filter(|g| g.nonlinear()) {
                 gap.exchange(&t, Some(interface::Assembly { loss: &mut nonlinear_loss, tangent: None }))?;
             }
@@ -826,13 +882,15 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                 let c = p.c.as_ref().ok_or_else(|| Error::Internal("transient heat capacity".into()))?;
                 Ok((c.add_scaled(tr.theta * dt, &p.k)?, c.add_scaled(-(1.0 - tr.theta) * dt, &p.k)?))
             };
-            let fixed = if p.mesh.variables.is_empty() && p.radiation.is_empty() { Some(scaled(&p)?) } else { None };
+            let fixed = if p.mesh.variables.is_empty() && p.boundary.is_empty() { Some(scaled(&p)?) } else { None };
             fieldcraft_model::progress::stage("Time increment", Some(steps as f64), "");
             for i in 1..=steps {
                 fieldcraft_model::progress::count((i - 1) as f64);
                 // The amplitudes over the increment: the prescribed values at its end, the heat
                 // supplied weighted θ a(tₙ₊₁) + (1 − θ) a(tₙ).
                 let (t_start, t_end) = ((i - 1) as f64 * dt, if i == steps { tr.end_time } else { i as f64 * dt });
+                p.time = t_end;
+                let solar: Vec<_> = sun.iter().map(|source| source.profile.mean(t_start, t_end)).collect();
                 if !followed.is_empty() {
                     for &(d, a, v) in &followed {
                         if let Some(x) = values.get_mut(d) {
@@ -865,6 +923,9 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                             *r += dt * w * x;
                         }
                     }
+                    for (source, mean) in sun.iter().zip(&solar) {
+                        source.add(&mut rhs, dt * mean);
+                    }
                     Ok::<_, Error>((a, rhs))
                 };
                 let (next, lost) = p.settle(t.clone(), tr.theta * dt, system).map_err(|e| at_increment(e, i))?;
@@ -883,7 +944,16 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                     }
                     let supplied =
                         if tr.theta == 1.0 { 0.0 } else { load_flows(model, resolved, &p.mesh, step, &t, t_start)?.iter().map(|l| l.heat).sum() };
-                    start = Some(IncrementStart { residual: old, supplied, theta: tr.theta, dt });
+                    // Both endpoint residuals carry the same integrated irradiance.
+                    // Per-load output remains the instantaneous value at the final time.
+                    let mut solar_correction = 0.;
+                    for (source, &mean) in sun.iter().zip(&solar) {
+                        source.add(&mut old, -mean);
+                        source.add(&mut p.f, mean);
+                        let endpoints = tr.theta * source.profile.value(t_end) + (1. - tr.theta) * source.profile.value(t_start);
+                        solar_correction += (mean - endpoints) * source.weights.iter().map(|(_, w)| w).sum::<f64>();
+                    }
+                    start = Some(IncrementStart { residual: old, supplied, solar_correction, theta: tr.theta, dt });
                 }
                 nonlinear_loss = lost;
                 previous = std::mem::replace(&mut t, next);
@@ -916,12 +986,13 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                     })
                     .fold(held, f64::max);
                 let supplied = p.f.iter().sum::<f64>().max(0.);
-                let guess = steady_start(&p.radiation, &p.f, sink).max(libm::pow(supplied / gap_es, 0.25));
+                let guess = steady_start(&p.boundary, &p.f, sink).max(libm::pow(supplied / gap_es, 0.25));
                 vec![guess; n]
-            } else if p.radiation.is_empty() {
-                vec![0.0; n]
+            } else if p.boundary.iter().all(|face| face.film.is_some()) {
+                let seed = if p.boundary.is_empty() { 0. } else { p.boundary.iter().map(|f| f.ambient).fold(held, f64::max) };
+                vec![seed; n]
             } else {
-                let start = steady_start(&p.radiation, &p.f, held);
+                let start = steady_start(&p.boundary, &p.f, p.boundary.iter().filter(|f| f.film.is_some()).map(|f| f.ambient).fold(held, f64::max));
                 if start <= 0.0 {
                     return Err(Error::Invalid(
                         "the radiation's surroundings are at 0 K and nothing supplies heat or holds a temperature: the steady temperature is 0 K everywhere, where the radiation fixes nothing; add heat, hold a temperature or raise the ambient".into(),
@@ -950,7 +1021,7 @@ fn at_increment(e: Error, i: usize) -> Error {
 /// Where a steady radiation solve starts: the uniform temperature at which the faces radiate
 /// the heat supplied, (Σf / Σ ε σ A + mean T_amb⁴)^¼, or the highest prescribed temperature
 /// when that is higher.
-fn steady_start(faces: &[RadiatingFace], f: &[f64], held: f64) -> f64 {
+fn steady_start(faces: &[ExchangeFace<'_>], f: &[f64], held: f64) -> f64 {
     let es_area: f64 = faces.iter().map(|face| face.es * face.area).sum();
     let ambient4: f64 = faces.iter().map(|face| face.es * face.area * face.ambient.powi(4)).sum();
     let supplied = f.iter().sum::<f64>().max(0.0);
@@ -968,7 +1039,8 @@ struct Problem<'a> {
     graph: NodeGraph,
     mesh: HeatMesh,
     eqs: Reduction,
-    radiation: Vec<RadiatingFace>,
+    boundary: Vec<ExchangeFace<'a>>,
+    time: f64,
     k: Csr,
     c: Option<Csr>,
     f: Vec<f64>,
@@ -984,7 +1056,7 @@ struct Problem<'a> {
 impl Problem<'_> {
     /// Most solves of one [`Problem::settle`]: Newton's with radiation, Picard's without.
     fn cap(&self) -> usize {
-        if !self.radiation.is_empty() {
+        if !self.boundary.is_empty() {
             MAX_RADIATION_ITERATIONS.min(self.limits.max_newton_iterations)
         } else if self.mesh.interfaces.iter().any(interface::Interface::nonlinear) {
             MAX_PICARD_ITERATIONS.min(self.limits.max_newton_iterations)
@@ -1027,7 +1099,7 @@ impl Problem<'_> {
     /// [`Problem::cap`] solves. Returns T and r(T) only after both criteria are met.
     fn settle<'f>(&mut self, start: Vec<f64>, s: f64, system: impl Fn(&Problem) -> Result<(Cow<'f, Csr>, Vec<f64>)>) -> Result<(Vec<f64>, Vec<f64>)> {
         let gaps = self.mesh.interfaces.iter().any(interface::Interface::nonlinear);
-        let nonlinear_faces = !self.radiation.is_empty() || gaps;
+        let nonlinear_faces = !self.boundary.is_empty() || gaps;
         let variable = !self.mesh.variables.is_empty();
         let cap = self.cap();
         let mut t = start;
@@ -1060,7 +1132,7 @@ impl Problem<'_> {
             }
             let mut m = a.as_ref().clone();
             let mut jt;
-            (lost, jt) = radiate(&self.radiation, &self.mesh.layout, &t, Some((&mut m, s)))?;
+            (lost, jt) = exchange(&self.boundary, &self.mesh.layout, &t, self.time, Some((&mut m, s)))?;
             for gap in self.mesh.interfaces.iter().filter(|g| g.nonlinear()) {
                 gap.exchange(&t, Some(interface::Assembly { loss: &mut lost, tangent: Some((&mut m, &self.mesh.layout, s, &mut jt)) }))?;
             }
@@ -1090,7 +1162,13 @@ impl Problem<'_> {
             solved = true;
         }
         if !balanced {
-            let (what, method) = if gaps { ("nonlinear interface heat transfer", "iterations") } else { ("radiation", "Newton iterations") };
+            let (what, method) = if self.boundary.iter().any(|f| f.film.is_some()) {
+                ("variable convection", "iterations")
+            } else if gaps {
+                ("nonlinear interface heat transfer", "iterations")
+            } else {
+                ("radiation", "Newton iterations")
+            };
             return Err(Error::NotConverged(format!(
                 "the {what} did not settle in {cap} {method} (heat out of balance {residual:.3e} against flows of {flows:.3e})"
             )));
@@ -1145,7 +1223,7 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
         for (x, y) in residual.iter_mut().zip(&old.residual) {
             *x = theta * *x + (1.0 - theta) * y;
         }
-        let supplied = theta * applied_total + (1.0 - theta) * old.supplied;
+        let supplied = theta * applied_total + (1.0 - theta) * old.supplied + old.solar_correction;
         let stored = storage.iter().sum();
         for (x, c) in residual.iter_mut().zip(storage) {
             *x += c;

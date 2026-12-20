@@ -918,6 +918,11 @@ impl Model {
                 Procedure::HeatTransfer { .. } | Procedure::CoupledTemperatureDisplacement {} => {
                     let bcs = s.boundary_conditions.iter().filter_map(|b| self.boundary_conditions.get(b));
                     let loads: Vec<&Load> = s.loads.iter().filter_map(|l| self.loads.get(l)).collect();
+                    if !matches!(s.procedure, Procedure::HeatTransfer { transient: Some(_) }) {
+                        for name in s.loads.iter().filter(|n| self.loads.get(*n).is_some_and(Load::needs_heat_time)) {
+                            d.error(&subject, format!("load `{name}` needs a transient heat transfer step"));
+                        }
+                    }
                     let held = bcs.clone().any(BoundaryCondition::is_thermal)
                         || loads.iter().any(|l| matches!(l, Load::Convection { .. } | Load::Radiation { .. }));
                     if !held && matches!(s.procedure, Procedure::HeatTransfer { transient: None } | Procedure::CoupledTemperatureDisplacement {}) {
@@ -1484,6 +1489,7 @@ impl Model {
             Load::Dipole { .. } | Load::PlaneWave { .. } => true,
             // Scalars.
             Load::SurfaceFlux { .. }
+            | Load::SolarFlux { .. }
             | Load::Convection { .. }
             | Load::Radiation { .. }
             | Load::HeatSource { .. }

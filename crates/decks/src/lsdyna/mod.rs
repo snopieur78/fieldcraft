@@ -415,6 +415,7 @@ fn plan<'a>(model: &'a Model, r: &Resolved) -> Result<Plan<'a>> {
                 }
                 // In thermal_items.
                 Load::SurfaceFlux { .. }
+                | Load::SolarFlux { .. }
                 | Load::Convection { .. }
                 | Load::Radiation { .. }
                 | Load::HeatSource { .. }
@@ -1187,6 +1188,7 @@ fn write_step(d: &mut Deck, model: &Model, r: &Resolved, plan: &Plan, step: &Ste
                 Load::PipePressure { .. } => return Err(broken(format!("load `{name}`: a pipe pressure"))),
                 Load::Dipole { .. } | Load::PlaneWave { .. } => return Err(broken(format!("load `{name}`: an electromagnetic source"))),
                 Load::SurfaceFlux { .. }
+                | Load::SolarFlux { .. }
                 | Load::Convection { .. }
                 | Load::Radiation { .. }
                 | Load::HeatSource { .. }

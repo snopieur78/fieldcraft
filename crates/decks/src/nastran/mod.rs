@@ -1244,6 +1244,7 @@ impl<'m> Deck<'m> {
                 Load::BodyForce { .. }
                 | Load::PipePressure { .. }
                 | Load::SurfaceFlux { .. }
+                | Load::SolarFlux { .. }
                 | Load::Convection { .. }
                 | Load::Radiation { .. }
                 | Load::HeatSource { .. }

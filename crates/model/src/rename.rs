@@ -195,6 +195,7 @@ impl Model {
                         | L::Pressure { set: s, .. }
                         | L::BodyForce { set: s, .. }
                         | L::SurfaceFlux { set: s, .. }
+                        | L::SolarFlux { set: s, .. }
                         | L::Convection { set: s, .. }
                         | L::Radiation { set: s, .. }
                         | L::HeatSource { set: s, .. }

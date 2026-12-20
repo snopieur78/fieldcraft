@@ -104,7 +104,7 @@ fn slab_with_a_heat_source_and_convection() {
         thermal(&mut g, iso(2e5, 0.3), None, conductor(K));
         hold(&mut g, "base", 0.0, |p| near(p[0], 0.0));
         g.face_set("end", |p| near(p[0], 1.0));
-        g.load("film", Load::Convection { set: "end".into(), film: h, sink });
+        g.load("film", Load::Convection { set: "end".into(), film: Some(h), law: Default::default(), sink });
         g.load("source", Load::HeatSource { set: "all".into(), power: q });
         let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
         for (lb, p) in &g.param {
@@ -598,4 +598,95 @@ fn oscillating_specific_heat_stops_at_the_first_unconverged_increment() {
     g.load("source", Load::HeatSource { set: "all".into(), power: 10.0 });
     let err = solve_heat(&g.model, None, &Limits::default()).unwrap_err();
     assert!(matches!(err,fieldcraft_solver::Error::NotConverged(ref s) if s.contains("increment 1") && s.contains("properties")), "{err}");
+}
+
+#[test]
+fn variable_films_reproduce_a_steady_slab_for_both_flux_directions() {
+    // At |Ts - Tair| = 4 K all three laws give h = 2. At unit conductivity
+    // and thickness this needs an 8 K drop across the slab.
+    for sign in [-1., 1.] {
+        let surface = 300. + sign * 4.;
+        for law in [
+            FilmLaw::McAdams { alpha: std::f64::consts::SQRT_2, exponent: 0.25 },
+            FilmLaw::Temperature { basis: TemperatureBasis::Surface, points: vec![[surface - 10., 1.], [surface + 10., 3.]] },
+            FilmLaw::Temperature { basis: TemperatureBasis::Film, points: vec![[290. + sign * 2., 1.], [310. + sign * 2., 3.]] },
+        ] {
+            let mut g = grid([2, 1, 1], ElementKind::Hex8, |p| p);
+            g.define(iso(1., 0.3), None, full(), Procedure::HeatTransfer { transient: None });
+            thermal(&mut g, iso(1., 0.3), None, conductor(1.));
+            hold(&mut g, "base", 300. + sign * 12., |p| near(p[0], 0.));
+            g.face_set("end", |p| near(p[0], 1.));
+            g.load("air", Load::Convection { set: "end".into(), sink: 300., film: None, law });
+            let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+            assert!((r.applied_total + sign * 8.).abs() < 1e-7, "{}", r.applied_total);
+            assert!((r.reaction_total + r.applied_total).abs() < 1e-7);
+        }
+    }
+}
+
+#[test]
+fn steady_sun_heats_a_slab_and_rejects_time_profiles() {
+    for (profile, timed) in
+        [(SolarProfile::Constant { flux: 8. }, false), (SolarProfile::Periodic { flux: 8., period: 1., start: 0., duration: 0.5 }, true)]
+    {
+        let mut g = grid([2, 1, 1], ElementKind::Hex8, |p| p);
+        g.define(iso(1., 0.3), None, full(), Procedure::HeatTransfer { transient: None });
+        thermal(&mut g, iso(1., 0.3), None, conductor(1.));
+        hold(&mut g, "base", 300., |p| near(p[0], 0.));
+        g.face_set("end", |p| near(p[0], 1.));
+        g.load("sun", Load::SolarFlux { set: "end".into(), absorptivity: 0.75, profile });
+        let result = solve_heat(&g.model, None, &Limits::default());
+        if timed {
+            assert!(result.err().is_some_and(|e| e.to_string().contains("transient")));
+        } else {
+            let r = result.unwrap();
+            assert!((r.applied_total - 6.).abs() < 1e-10);
+            assert!((r.reaction_total + 6.).abs() < 1e-10);
+            assert!((r.temperature().iter().copied().fold(0., f64::max) - 306.).abs() < 1e-10);
+        }
+    }
+}
+
+#[test]
+fn solar_gain_integrates_daylight_and_table_knots_inside_an_increment() {
+    // Both supply 4 J/m² before absorption over the unit time interval.
+    for theta in [0.5, 1.] {
+        for profile in [
+            SolarProfile::Periodic { flux: 8., period: 1., start: 0.25, duration: 0.5 },
+            SolarProfile::Table { points: vec![[0., 0.], [0.2, 8.], [1., 0.]] },
+        ] {
+            let mut g = unit_cube(theta);
+            g.face_set("top", |p| near(p[2], 1.));
+            g.load("sun", Load::SolarFlux { set: "top".into(), absorptivity: 0.75, profile });
+            let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+            assert_eq!(r.loads[0].kind, "solar_flux");
+            assert!(r.applied_total.abs() < 1e-10);
+            let b = r.last_increment.unwrap();
+            assert!((b.supplied - 3.).abs() < 1e-10 && (b.stored - 3.).abs() < 1e-10);
+            assert!((r.temperature().iter().sum::<f64>() / 8. - 303.).abs() < 1e-10);
+        }
+    }
+}
+
+#[test]
+fn time_dependent_film_uses_both_theta_endpoints_and_the_final_flux() {
+    // A unit slab with one face held at 300 K. h grows from 1 to 3, Tair = 310 K.
+    // The free row is (1/3 + θ(1+3)) ΔT = 10 (1 + 2θ).
+    for theta in [0.5, 1.] {
+        for law in [
+            FilmLaw::Time { points: vec![[0., 1.], [1., 3.]] },
+            FilmLaw::TimeTemperature { basis: TemperatureBasis::Film, grid: vec![[0., 280., 1.], [0., 320., 1.], [1., 280., 3.], [1., 320., 3.]] },
+        ] {
+            let mut g = unit_cube(theta);
+            hold(&mut g, "base", 300., |p| near(p[0], 0.));
+            g.face_set("end", |p| near(p[0], 1.));
+            g.load("air", Load::Convection { set: "end".into(), sink: 310., film: None, law });
+            let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+            let delta = 10. * (1. + 2. * theta) / (1. / 3. + 4. * theta);
+            assert!((r.applied_total - 3. * (10. - delta)).abs() < 1e-8);
+            let b = r.last_increment.unwrap();
+            assert!((b.stored - 0.5 * delta).abs() < 1e-8);
+            assert!((b.supplied + r.reaction_total - b.stored).abs() < 1e-8);
+        }
+    }
 }
