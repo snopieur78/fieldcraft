@@ -1304,7 +1304,7 @@ impl Form<'_> {
                         let heading = match f.dim() {
                             Some(dim @ schema::Dim::ConductivityCurve) => dim.resolve(None, i).map(|q| {
                                 let symbol = if i == 0 { "T" } else { "λ" };
-                                format!("{symbol} [{}]", self.cx.units.symbol(q))
+                                format!("{symbol} ({})", self.cx.units.symbol(q))
                             }),
                             _ => None,
                         }

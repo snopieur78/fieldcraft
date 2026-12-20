@@ -26,6 +26,7 @@
 // session and wait for jobs directly.
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_types))]
 
+mod activation;
 pub mod appbar;
 pub mod browser;
 pub mod capture;
@@ -1366,6 +1367,9 @@ impl ModelApp {
                 };
                 let needs_second_side = thermal_form::active(spec.id) && !obj.contains_key("surface_b");
                 form::preselect(form, obj, &pick);
+                if !obj.contains_key("activate_in") {
+                    activation::preselect(&session.model, spec.id, obj);
+                }
                 if needs_second_side && obj.get("surface_a") == obj.get("surface_b") {
                     obj.remove("surface_b");
                 }

@@ -523,6 +523,10 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
     let by_size = crate::pick_form::by_size(ui, form_id, spec.form.unwrap_or(&[]), given);
     let mut hidden = crate::pick_form::hidden(spec.id, target, given);
     hidden.extend(crate::thermal_form::hidden(spec.id, given));
+    let steps = d.edit_index.is_none().then(|| crate::activation::choices(&session.model, spec_id, given)).flatten();
+    if steps.as_ref().is_some_and(Vec::is_empty) {
+        hidden.push("activate_in");
+    }
     let thermal = crate::thermal_form::Preview::new(ui, form_id, session, spec_id, given);
     if size_line.is_some() {
         hidden.extend(crate::mesher_form::hidden_main(spec.form.unwrap_or(&[])));
@@ -682,6 +686,11 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                     let cx = crate::form::Context {
                         units: &units,
                         names: &|c| {
+                            if c == fieldcraft_engine::schema::Collection::Step
+                                && let Some(names) = &steps
+                            {
+                                return names.clone();
+                            }
                             let mut names = session.names(c);
                             if c == fieldcraft_engine::schema::Collection::Set {
                                 let accepts = crate::thermal_form::accepts_group(spec_id, given);
@@ -721,6 +730,20 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                     }
                     if !rest.is_empty() {
                         merge(&mut out, crate::form::show(ui, t, &cx, rest, &mut obj));
+                    }
+                    if let Some(choices) = &steps {
+                        if spec_id == "model.load.create" && given.get("type").and_then(Value::as_str) == Some("temperature") {
+                            kit::status_line(
+                                ui,
+                                "For thermal strain only. To fix a temperature in a heat solve, use New Boundary Condition → Prescribed temperature.",
+                                kit::StatusTone::Dim,
+                            );
+                        }
+                        if choices.is_empty() {
+                            kit::status_line(ui, "Inactive — no compatible step yet.", kit::StatusTone::Dim);
+                        } else if given.get("activate_in").and_then(Value::as_str).is_none() {
+                            kit::status_line(ui, "Inactive — choose a step here or later in the model tree.", kit::StatusTone::Dim);
+                        }
                     }
                     if let Some(preview) = &thermal {
                         preview.coefficient(ui);
@@ -796,6 +819,9 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         if thermal.is_some() {
                             crate::thermal_form::normalize(spec_id, &mut obj);
                             ui.ctx().request_repaint();
+                        }
+                        if steps.is_some() && (obj.get("type") != given.get("type") || obj.get("amplitude") != given.get("amplitude")) {
+                            crate::activation::preselect(&session.model, spec_id, &mut obj);
                         }
                         // A load's region stays when its type moves the set between target and `set`.
                         let old = serde_json::from_str(&d.text).unwrap_or(Value::Null);

@@ -679,7 +679,19 @@ pub const CONNECTOR: &[Field] = &[
 /// The target of a boundary condition, force, moment or temperature.
 const TARGET: Field = target("target", "Target").help("Where it applies: a set or a reference point.").req();
 
-pub const BOUNDARY_CONDITION: &[Field] = &[
+/// Only creation can add the definition to a step. Edits preserve all memberships.
+pub const fn with_activation([name, kind, amplitude]: [Field; 3]) -> [Field; 4] {
+    [
+        name,
+        kind,
+        amplitude,
+        reference("activate_in", "Active in step", C::Step)
+            .help("Apply this definition in the selected step. Leave it inactive to assign it later from the model tree.")
+            .hint("Inactive"),
+    ]
+}
+
+pub const BOUNDARY_CONDITION: [Field; 3] = [
     NAME,
     variants(
         "",
@@ -709,7 +721,7 @@ pub const BOUNDARY_CONDITION: &[Field] = &[
                         .def("\"x\""),
                 ],
             ),
-            variant("temperature", "Temperature", &[TARGET, num("value", "Temperature", D::Temperature).help("The prescribed temperature.").req()]),
+            variant("temperature", "Prescribed temperature", &[TARGET, num("value", "Temperature", D::Temperature).help("Holds the selected nodes at this temperature in a heat transfer or coupled step.").req()]),
             variant(
                 "magnetic_potential",
                 "Magnetic potential",
@@ -822,7 +834,7 @@ const DISTRIBUTION: Field = choice("distribution", "Distribution", &[("total", "
     .def("\"total\"");
 const LOAD_SET: Field = reference("set", "Region", C::Set).help("The faces or elements the load acts on.").req();
 
-pub const LOAD: &[Field] = &[
+pub const LOAD: [Field; 3] = [
     NAME,
     variants(
         "",
@@ -973,7 +985,7 @@ pub const LOAD: &[Field] = &[
                         .req(),
                 ],
             ),
-            variant("temperature", "Temperature", &[TARGET, num("value", "Temperature", D::Temperature).help("The prescribed temperature.").req()]),
+            variant("temperature", "Thermal expansion temperature", &[TARGET, num("value", "Temperature", D::Temperature).help("Sets the temperature for thermal strain in a mechanical step. To impose a temperature in a heat solve, create a prescribed temperature boundary condition.").req()]),
             variant(
                 "dipole",
                 "Dipole",
