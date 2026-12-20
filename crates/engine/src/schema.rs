@@ -494,6 +494,10 @@ pub enum Dim {
     PsdCurve,
     /// Gap conductivity rows [absolute temperature, thermal conductivity].
     ConductivityCurve,
+    FilmTemperature,
+    FilmTime,
+    FilmGrid,
+    SolarTime,
     /// A mass-normalised mode's participation factors `[Γ_x, Γ_y, Γ_z, Γ_rx, Γ_ry, Γ_rz]`: √mass for
     /// the translations, √mass·length for the rotations (a half power of the mass unit, which no
     /// [`Quantity`] holds).
@@ -519,6 +523,10 @@ impl Dim {
             | Dim::DofDisplacement
             | Dim::FanCurve
             | Dim::PsdCurve
+            | Dim::FilmTemperature
+            | Dim::FilmTime
+            | Dim::FilmGrid
+            | Dim::SolarTime
             | Dim::ConductivityCurve
             | Dim::Participation
             | Dim::Finding => {
@@ -587,6 +595,14 @@ impl Dim {
             }
             Dim::FanCurve => Some(if index == 0 { Q::VolumeFlow } else { Q::Pressure }),
             Dim::PsdCurve => Some(if index == 0 { Q::Frequency } else { Q::AccelerationPsd }),
+            Dim::FilmTemperature => Some(if index == 0 { Q::Temperature } else { Q::HeatTransferCoefficient }),
+            Dim::FilmTime => Some(if index == 0 { Q::Time } else { Q::HeatTransferCoefficient }),
+            Dim::FilmGrid => Some(match index {
+                0 => Q::Time,
+                1 => Q::Temperature,
+                _ => Q::HeatTransferCoefficient,
+            }),
+            Dim::SolarTime => Some(if index == 0 { Q::Time } else { Q::HeatFlux }),
             Dim::ConductivityCurve => Some(if index == 0 { Q::Temperature } else { Q::ThermalConductivity }),
             Dim::Finding => Some(if parent.and_then(|p| p.get("kind")).and_then(Value::as_str) == Some("small_face") { Q::Area } else { Q::Length }),
             d => d.quantity(),
@@ -606,6 +622,10 @@ impl Dim {
             Dim::DofDisplacement => "displacement",
             Dim::FanCurve => "volume flow and pressure",
             Dim::PsdCurve => "frequency and acceleration PSD",
+            Dim::FilmTemperature => "temperature and film coefficient",
+            Dim::FilmTime => "time and film coefficient",
+            Dim::FilmGrid => "time, temperature and film coefficient",
+            Dim::SolarTime => "time and incident irradiance",
             Dim::ConductivityCurve => "temperature and conductivity",
             Dim::Participation => "participation factor",
             Dim::Finding => "length",

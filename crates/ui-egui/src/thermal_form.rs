@@ -22,7 +22,7 @@ pub fn active(id: &str) -> bool {
 pub fn accepts_group(id: &str, fields: &Fields) -> impl Fn(&fieldcraft_model::Set) -> bool + use<> {
     use fieldcraft_model::Entity;
     let heat = matches!(id, "model.load.create" | "model.load.edit") && is(fields, "type", "heat_source");
-    let coupling = active(id);
+    let coupling = active(id) || (load_form(id) && matches!(fields.get("type").and_then(Value::as_str), Some("convection" | "solar_flux")));
     move |group| {
         (!heat && !coupling)
             || (heat && !group.elements.is_empty())
@@ -35,7 +35,104 @@ fn is(fields: &Fields, key: &str, value: &str) -> bool {
     fields.get(key).and_then(Value::as_str) == Some(value)
 }
 
+fn load_form(id: &str) -> bool {
+    matches!(id, "model.load.create" | "model.load.edit")
+}
+
+fn mode<'a>(f: &'a Fields, key: &str) -> &'a str {
+    f.get(key).and_then(|v| v.get("type")).and_then(Value::as_str).unwrap_or("constant")
+}
+
+pub fn timed(f: &Fields) -> bool {
+    (is(f, "type", "convection") && matches!(mode(f, "law"), "time" | "time_temperature"))
+        || (is(f, "type", "solar_flux") && mode(f, "profile") != "constant")
+}
+
+pub fn load_waits(id: &str, f: &Fields) -> Option<&'static str> {
+    if !load_form(id) {
+        return None;
+    }
+    if is(f, "type", "convection") && mode(f, "law") == "constant" && f.get("film").is_none_or(Value::is_null) {
+        return Some("Enter a positive film coefficient.");
+    }
+    None
+}
+
+/// Drop stale input on a law change. Never reinterpret a temperature column as time.
+pub fn load_changed(id: &str, old: &Fields, f: &mut Fields, units: &DisplaySystem) {
+    if !load_form(id) {
+        return;
+    }
+    if is(f, "type", "convection") {
+        if mode(f, "law") != "constant" {
+            f.remove("film");
+        }
+        if mode(old, "law") != mode(f, "law")
+            && let Some(law) = f.get_mut("law").and_then(Value::as_object_mut)
+        {
+            law.remove("points");
+        }
+        f.remove("amplitude");
+    } else if is(f, "type", "solar_flux") {
+        f.remove("amplitude");
+        if mode(old, "profile") != "periodic"
+            && mode(f, "profile") == "periodic"
+            && let Some(profile) = f.get_mut("profile").and_then(Value::as_object_mut)
+        {
+            for (key, value) in [("period", "24 h"), ("start", "6 h"), ("duration", "12 h")] {
+                if let Ok(x) = Q::Time.parse(value, units).and_then(|s| units.express(Q::Time, s)) {
+                    profile.insert(key.into(), json!(x));
+                }
+            }
+        }
+    }
+}
+
+fn daylight_hours(f: &Fields, units: &DisplaySystem) -> Option<String> {
+    let profile = f.get("profile")?;
+    let hour = units.express(Q::Time, Q::Time.parse("1 h", units).ok()?).ok()?;
+    let hours = |key: &str| Some(format_number(profile.get(key)?.as_f64()? / hour));
+    Some(format!("Starts at {} h for {} h every {} h.", hours("start")?, hours("duration")?, hours("period")?))
+}
+
+pub fn load_note(ui: &mut egui::Ui, id: &str, f: &Fields, units: &DisplaySystem) {
+    if !load_form(id) {
+        return;
+    }
+    let note = |ui: &mut egui::Ui, text: &str| {
+        kit::status_line(ui, text, kit::StatusTone::Dim);
+    };
+    if is(f, "type", "convection") {
+        match mode(f, "law") {
+            "mcadams" => note(ui, "h = α × |ΔT / 1 K|^n. Heat flows from hot to cold."),
+            "time_temperature" => note(ui, "Repeat the same increasing temperatures at each time. Use at least two times and two temperatures."),
+            "time" | "temperature" => note(ui, "Use at least two increasing rows. Values between rows are interpolated linearly."),
+            _ => {}
+        }
+    } else if is(f, "type", "solar_flux") {
+        if let Some((a, g)) = f.get("absorptivity").and_then(Value::as_f64).zip(f.get("profile").and_then(|v| v.get("flux")).and_then(Value::as_f64))
+        {
+            note(ui, &format!("Absorbed flux   {} {}", format_number(a * g), units.symbol(Q::HeatFlux)));
+        }
+        if mode(f, "profile") == "periodic" {
+            if let Some(hours) = daylight_hours(f, units) {
+                note(ui, &hours);
+            }
+            note(ui, "Flux is zero outside daylight.");
+        }
+    }
+    if timed(f) {
+        note(ui, "Requires a transient heat transfer step.");
+    }
+}
+
 pub fn hidden(id: &str, fields: &Fields) -> Vec<&'static str> {
+    if load_form(id) && is(fields, "type", "convection") {
+        return if mode(fields, "law") == "constant" { vec!["amplitude"] } else { vec!["amplitude", "film"] };
+    }
+    if load_form(id) && is(fields, "type", "solar_flux") {
+        return vec!["amplitude"];
+    }
     if !active(id) {
         return Vec::new();
     }
@@ -180,6 +277,17 @@ impl Preview {
 mod tests {
     use super::*;
     use crate::{ModelApp, browser::Def};
+
+    #[test]
+    fn daylight_summary_uses_hours_even_with_millisecond_inputs() {
+        let mut s = Session::default();
+        s.execute("model.units", &json!({"system":"mm-kg-ms-kN-GPa"})).unwrap();
+        let mut inputs = json!({"type":"solar_flux","profile":{"type":"periodic"}});
+        let fields = inputs.as_object_mut().unwrap();
+        let units = s.units();
+        load_changed("model.load.create", &Map::new(), fields, units);
+        assert_eq!(daylight_hours(fields, units).as_deref(), Some("Starts at 6 h for 12 h every 24 h."));
+    }
 
     #[test]
     fn only_the_active_law_and_inputs_are_submitted() {

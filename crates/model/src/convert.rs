@@ -313,10 +313,50 @@ impl Quantities for Load {
                 each(point, Q::Length, f);
             }
             Load::SurfaceFlux { set: _, flux } => f(Q::HeatFlux, flux),
-            Load::Convection { set: _, film, sink } => {
-                f(Q::HeatTransferCoefficient, film);
+            Load::Convection { set: _, film, sink, law } => {
+                if let Some(h) = film {
+                    f(Q::HeatTransferCoefficient, h);
+                }
                 f(Q::Temperature, sink);
+                match law {
+                    FilmLaw::Constant => {}
+                    FilmLaw::McAdams { alpha, exponent: _ } => f(Q::HeatTransferCoefficient, alpha),
+                    FilmLaw::Temperature { points, basis: _ } => {
+                        for [x, h] in points {
+                            f(Q::Temperature, x);
+                            f(Q::HeatTransferCoefficient, h);
+                        }
+                    }
+                    FilmLaw::Time { points } => {
+                        for [t, h] in points {
+                            f(Q::Time, t);
+                            f(Q::HeatTransferCoefficient, h);
+                        }
+                    }
+                    FilmLaw::TimeTemperature { grid, basis: _ } => {
+                        for [t, x, h] in grid {
+                            f(Q::Time, t);
+                            f(Q::Temperature, x);
+                            f(Q::HeatTransferCoefficient, h);
+                        }
+                    }
+                }
             }
+            Load::SolarFlux { set: _, absorptivity: _, profile } => match profile {
+                SolarProfile::Constant { flux } => f(Q::HeatFlux, flux),
+                SolarProfile::Periodic { flux, period, start, duration } => {
+                    f(Q::HeatFlux, flux);
+                    for t in [period, start, duration] {
+                        f(Q::Time, t);
+                    }
+                }
+                SolarProfile::Table { points } => {
+                    for [t, v] in points {
+                        f(Q::Time, t);
+                        f(Q::HeatFlux, v);
+                    }
+                }
+            },
             Load::Radiation { set: _, emissivity: _, ambient } => f(Q::Temperature, ambient),
             Load::HeatSource { set: _, power } => f(Q::HeatGeneration, power),
             Load::CurrentDensity { set: _, density } => f(Q::ElectricCurrentDensity, density),

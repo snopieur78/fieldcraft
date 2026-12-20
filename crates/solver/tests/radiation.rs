@@ -42,7 +42,7 @@ fn plate(kind: ElementKind, f: Formulation, l: f64, q: f64, emissivity: f64, amb
     g.load("heater", Load::SurfaceFlux { set: "heated".into(), flux: q });
     g.load("glow", Load::Radiation { set: "cooled".into(), emissivity, ambient });
     if let Some((h, sink)) = film {
-        g.load("air", Load::Convection { set: "cooled".into(), film: h, sink });
+        g.load("air", Load::Convection { set: "cooled".into(), film: Some(h), law: Default::default(), sink });
     }
     let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
     (g, r)
@@ -179,7 +179,7 @@ fn radiation_newton_iterations_are_bounded() {
     // The iteration cap stops the solve with an error, never a hang. (With convection beside the
     // radiation the lumped start is not the answer, which it is for radiation alone here.)
     let mut g = radiating_plate(2000.0, 300.0);
-    g.load("air", Load::Convection { set: "cooled".into(), film: 10.0, sink: 295.0 });
+    g.load("air", Load::Convection { set: "cooled".into(), film: Some(10.0), law: Default::default(), sink: 295.0 });
     let limits = Limits { max_newton_iterations: 1, ..Limits::default() };
     let e = solve_heat(&g.model, None, &limits).unwrap_err();
     assert!(matches!(e, Error::NotConverged(_)), "{e}");

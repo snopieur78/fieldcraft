@@ -1133,6 +1133,7 @@ impl System {
                     return Err(Error::NotSupported(format!("moments (`{name}`): solid nodes have no rotations")));
                 }
                 Load::SurfaceFlux { .. }
+                | Load::SolarFlux { .. }
                 | Load::Convection { .. }
                 | Load::Radiation { .. }
                 | Load::HeatSource { .. }

@@ -11,13 +11,13 @@ pub fn choices(model: &Model, command: &str, fields: &Map<String, Value>) -> Opt
         return None;
     }
     let kind = fields.get("type").and_then(Value::as_str)?;
-    let timed = fields.get("amplitude").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+    let timed = crate::thermal_form::timed(fields) || fields.get("amplitude").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
     let compatible = |p: &Procedure| {
         if timed && !matches!(p, Procedure::HeatTransfer { transient: Some(_) } | Procedure::ExplicitDynamic(_)) {
             return false;
         }
         match (command, kind) {
-            (BC, "temperature") | (LOAD, "surface_flux" | "convection" | "radiation" | "heat_source") => p.is_thermal(),
+            (BC, "temperature") | (LOAD, "surface_flux" | "solar_flux" | "convection" | "radiation" | "heat_source") => p.is_thermal(),
             (LOAD, "temperature") => {
                 matches!(p, Procedure::Static {} | Procedure::Buckle { .. } | Procedure::NonlinearStatic(_) | Procedure::ExplicitDynamic(_))
             }
@@ -55,6 +55,31 @@ mod tests {
         script.as_array_mut().unwrap().pop(); // Stop just before solving.
         app.run_script(&script).unwrap();
         app
+    }
+
+    #[test]
+    fn solar_and_timed_films_offer_only_transient_steps() {
+        let mut app = bars();
+        app.run(
+            "model.step.create",
+            json!({"name":"Day","procedure":{"type":"heat_transfer",
+            "transient":{"end_time":86400,"increment":3600,"initial_temperature":20}}}),
+        )
+        .unwrap();
+        let mut solar = json!({"type":"solar_flux","name":"Sun","set":"Interface-A","absorptivity":0.8,
+            "profile":{"type":"periodic","flux":800}});
+        crate::thermal_form::load_changed(LOAD, &Map::new(), solar.as_object_mut().unwrap(), &Default::default());
+        assert_eq!(solar["profile"]["duration"], 43200.);
+        assert_eq!(solar["profile"]["period"], 86400.);
+        for definition in [
+            solar,
+            json!({"type":"convection","name":"Air","set":"Interface-B","sink":20,
+            "law":{"type":"time","points":[[0,10],[3600,20]]}}),
+        ] {
+            app.open_form(LOAD, definition);
+            assert_eq!(app.dialog_params().unwrap().1["activate_in"], "Day");
+            app.run_dialog().unwrap();
+        }
     }
 
     fn temperature(set: &str) -> Value {

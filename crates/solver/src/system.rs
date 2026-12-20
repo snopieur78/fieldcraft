@@ -1218,6 +1218,7 @@ pub fn loads(model: &Model, resolved: &Resolved, mesh: &Mesh, step: &Step, activ
             // Heat loads act in heat transfer; temperature fields through their thermal strain
             // (add_thermal_loads).
             Load::SurfaceFlux { .. }
+            | Load::SolarFlux { .. }
             | Load::Convection { .. }
             | Load::Radiation { .. }
             | Load::HeatSource { .. }

@@ -1,0 +1,20 @@
+[
+  {"command":"model.units","params":{"system":"m-kg-s-N-Pa","temperature":"°C"}},
+  {"command":"mesh.block","params":{"body":"Plaque","kind":"hex8","divisions":[4,4,4],
+    "corners":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,0.1],[1,0,0.1],[1,1,0.1],[0,1,0.1]],
+    "faces":{"2":"Dessus"}}},
+  {"command":"model.set.create","params":{"name":"Plaque","geometry":[{"body":"Plaque"}]}},
+  {"command":"model.set.create","params":{"name":"Dessus","geometry":[{"body":"Plaque","face":"Dessus"}]}},
+  {"command":"model.material.create","params":{"name":"Solide","density":2000,"thermal":{"conductivity":2,"specific_heat":1000}}},
+  {"command":"model.section.create","params":{"name":"Volume","set":"Plaque","material":"Solide","kind":{"type":"solid"}}},
+  {"command":"model.load.create","params":{"name":"Air","type":"convection","set":"Dessus","sink":20,
+    "law":{"type":"mcadams","alpha":2,"exponent":0.25}}},
+  {"command":"model.load.create","params":{"name":"Soleil","type":"solar_flux","set":"Dessus","absorptivity":0.8,
+    "profile":{"type":"periodic","flux":800,"period":"24 h","start":"6 h","duration":"12 h"}}},
+  {"command":"model.step.create","params":{"name":"Midi","procedure":{"type":"heat_transfer",
+    "transient":{"end_time":"12 h","increment":"15 min","initial_temperature":20}},"loads":["Air","Soleil"]}},
+  {"command":"model.step.create","params":{"name":"Minuit","procedure":{"type":"heat_transfer",
+    "transient":{"end_time":"24 h","increment":"15 min","initial_temperature":20}},"loads":["Air","Soleil"]}},
+  {"command":"solve.heat","params":{"step":"Midi"}},
+  {"command":"solve.heat","params":{"step":"Minuit"}}
+]

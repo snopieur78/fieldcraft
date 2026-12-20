@@ -128,7 +128,16 @@ pub enum Load {
     SurfaceFlux { set: String, flux: f64 },
     /// Convection from the set's element faces to a surrounding medium at `sink` temperature:
     /// heat flux h (T_sink − T) into the body, with film coefficient `film` (h).
-    Convection { set: String, film: f64, sink: f64 },
+    Convection {
+        set: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        film: Option<f64>,
+        #[serde(default, skip_serializing_if = "crate::FilmLaw::constant")]
+        law: crate::FilmLaw,
+        sink: f64,
+    },
+    /// Incident irradiance multiplied by the surface's solar absorptivity.
+    SolarFlux { set: String, absorptivity: f64, profile: crate::SolarProfile },
     /// Radiation from the set's element faces to surroundings at `ambient` (an absolute
     /// temperature): heat flux ε σ (T⁴ − T_amb⁴) out of the body, with surface emissivity
     /// `emissivity` (0 < ε ≤ 1) and σ [`STEFAN_BOLTZMANN`]. The faces see only the ambient:
@@ -226,6 +235,7 @@ impl Load {
             Load::BodyForce { .. } => "body_force",
             Load::Centrifugal { .. } => "centrifugal",
             Load::SurfaceFlux { .. } => "surface_flux",
+            Load::SolarFlux { .. } => "solar_flux",
             Load::Convection { .. } => "convection",
             Load::Radiation { .. } => "radiation",
             Load::HeatSource { .. } => "heat_source",
@@ -240,10 +250,19 @@ impl Load {
         }
     }
 
+    /// Only a transient heat step provides a time for these boundary data.
+    pub fn needs_heat_time(&self) -> bool {
+        match self {
+            Self::SolarFlux { profile, .. } => !matches!(profile, crate::SolarProfile::Constant { .. }),
+            Self::Convection { law, .. } => law.timed(),
+            _ => false,
+        }
+    }
+
     /// Whether it is a heat transfer load (flux, convection, radiation, heat source), active in
     /// heat transfer and coupled temperature–displacement steps.
     pub fn is_thermal(&self) -> bool {
-        matches!(self, Load::SurfaceFlux { .. } | Load::Convection { .. } | Load::Radiation { .. } | Load::HeatSource { .. })
+        matches!(self, Load::SolarFlux { .. } | Load::SurfaceFlux { .. } | Load::Convection { .. } | Load::Radiation { .. } | Load::HeatSource { .. })
     }
 
     /// Whether it is an electromagnetic source, active in driven electromagnetic steps only.
@@ -264,6 +283,7 @@ impl Load {
             | Load::BodyForce { set, .. }
             | Load::Traction { set, .. }
             | Load::SurfaceFlux { set, .. }
+            | Load::SolarFlux { set, .. }
             | Load::Convection { set, .. }
             | Load::Radiation { set, .. }
             | Load::HeatSource { set, .. }
@@ -314,10 +334,15 @@ impl Load {
                 }
                 return Ok(());
             }
-            Load::Convection { film, sink, .. } => {
-                positive("film coefficient", *film)?;
-                finite("sink temperature", *sink)?;
-                return Ok(());
+            Load::Convection { film, law, sink, .. } => {
+                nonnegative("absolute sink temperature", *sink)?;
+                return law.validate(*film);
+            }
+            Load::SolarFlux { absorptivity, profile, .. } => {
+                if !(0.0..=1.0).contains(absorptivity) {
+                    return Err(Error::Invalid("solar absorptivity must be between 0 and 1".into()));
+                }
+                return profile.validate();
             }
             Load::Radiation { emissivity, ambient, .. } => return SurfaceRadiation { emissivity: *emissivity, ambient: *ambient }.validate(),
             Load::Temperature { target, value } => {
@@ -474,11 +499,11 @@ mod tests {
         assert!(Load::SurfaceFlux { set: set(), flux: 2.0 }.validate().is_ok());
         assert!(Load::SurfaceFlux { set: set(), flux: 0.0 }.validate().is_err());
         assert!(Load::HeatSource { set: set(), power: f64::NAN }.validate().is_err());
-        assert!(Load::Convection { set: set(), film: 0.0, sink: 1.0 }.validate().is_err());
-        assert!(Load::Convection { set: set(), film: 1.0, sink: f64::INFINITY }.validate().is_err());
+        assert!(Load::Convection { set: set(), film: Some(0.0), law: Default::default(), sink: 1.0 }.validate().is_err());
+        assert!(Load::Convection { set: set(), film: Some(1.0), law: Default::default(), sink: f64::INFINITY }.validate().is_err());
         assert!(Load::Temperature { target: Target::ReferencePoint("RP".into()), value: 1.0 }.validate().is_err());
         assert!(Load::Temperature { target: Target::Set(set()), value: -40.0 }.validate().is_ok());
-        let l = Load::Convection { set: set(), film: 10.0, sink: 20.0 };
+        let l = Load::Convection { set: set(), film: Some(10.0), law: Default::default(), sink: 20.0 };
         assert!(l.is_thermal() && l.set() == Some("s") && l.kind() == "convection");
         assert!(!Load::Temperature { target: Target::Set(set()), value: 1.0 }.is_thermal());
         let rad = |emissivity, ambient| Load::Radiation { set: set(), emissivity, ambient }.validate();

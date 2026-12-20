@@ -536,7 +536,10 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
     }
     let tuned = tuning(spec.id);
     hidden.extend(tuned);
-    let chosen = crate::pick_form::chosen(spec.id, given);
+    let mut chosen = crate::pick_form::chosen(spec.id, given);
+    if matches!(spec_id, "model.load.create" | "model.load.edit") {
+        chosen.push("law");
+    }
     let hex_card = hex.then(|| {
         crate::mesher_form::hex_card(detected.as_deref(), given, &units, &words, &seeded, size_line.as_ref().and_then(|l| l.each.as_deref()))
     });
@@ -544,6 +547,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
     // Run waits for the picks with a plain hint; the fields the card draws itself say nothing.
     let waits = crate::pick_form::waits(spec.id, target, given, by_size)
         .or_else(|| thermal.as_ref().and_then(|preview| preview.waits))
+        .or_else(|| crate::thermal_form::load_waits(spec_id, given))
         .or_else(|| size_line.as_ref().and_then(|_| crate::mesher_form::waits(given)))
         .or_else(|| hex_card.as_ref().and_then(|c| c.waits))
         .or_else(|| mid_card.as_ref().filter(|_| proposed.is_some()).and_then(|c| c.waits))
@@ -731,6 +735,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                     if !rest.is_empty() {
                         merge(&mut out, crate::form::show(ui, t, &cx, rest, &mut obj));
                     }
+                    crate::thermal_form::load_note(ui, spec_id, given, &units);
                     if let Some(choices) = &steps {
                         if spec_id == "model.load.create" && given.get("type").and_then(Value::as_str) == Some("temperature") {
                             kit::status_line(
@@ -820,7 +825,12 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                             crate::thermal_form::normalize(spec_id, &mut obj);
                             ui.ctx().request_repaint();
                         }
-                        if steps.is_some() && (obj.get("type") != given.get("type") || obj.get("amplitude") != given.get("amplitude")) {
+                        crate::thermal_form::load_changed(spec_id, given, &mut obj, &units);
+                        if steps.is_some()
+                            && (obj.get("type") != given.get("type")
+                                || obj.get("amplitude") != given.get("amplitude")
+                                || crate::thermal_form::timed(&obj) != crate::thermal_form::timed(given))
+                        {
                             crate::activation::preselect(&session.model, spec_id, &mut obj);
                         }
                         // A load's region stays when its type moves the set between target and `set`.

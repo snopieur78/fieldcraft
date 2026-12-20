@@ -829,7 +829,7 @@ pub static CATALOGUE: &[Capability] = &[
         "Load",
         Loads,
         "Loads",
-        "Force, moment, pressure, traction, gravity or body force; hydrostatic pressure, bearing and remote loads; initial temperature and residual stress mapped from another analysis",
+        "Mechanical loads, surface heat flux, convection, Solar Flux, radiation and heat sources. Map initial temperature and residual stress from another analysis",
         &["model.load.edit", "model.load.delete", "model.initial_field.map", "model.initial_field.delete"],
     ),
     ready_more(
