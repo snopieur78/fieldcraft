@@ -466,6 +466,20 @@ impl Def {
         }
     }
 
+    /// Membership is independent of viewport visibility.
+    pub(crate) fn active_in(self, step: &fieldcraft_model::Step, name: &str) -> bool {
+        match self {
+            Def::BoundaryCondition => step.boundary_conditions.contains(name),
+            Def::Load => step.loads.contains(name),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn activity(self, model: &Model, name: &str) -> String {
+        let steps: Vec<_> = model.steps().iter().filter(|s| self.active_in(s, name)).map(|s| s.name.as_str()).collect();
+        if steps.is_empty() { "Inactive".into() } else { format!("Active in {}", steps.join(", ")) }
+    }
+
     /// The definitions that refer to `name`, as `kind \`name\`` strings: what refuses its
     /// deletion (a datum's partitions are deleted with it instead, when confirmed).
     pub fn users(self, m: &Model, name: &str) -> Vec<String> {
@@ -765,6 +779,8 @@ struct Row<'a> {
     icon: Option<&'static str>,
     /// A motion arrow over the icon's corner: a boundary condition that moves the part.
     moves: bool,
+    /// A filled or hollow marker on a load or boundary condition, independent of the eye.
+    active: Option<bool>,
     /// A colour swatch instead of an icon (element kinds).
     swatch: Option<Color32>,
     label: &'a str,
@@ -923,6 +939,16 @@ fn draw_row(app: &mut ModelApp, ui: &mut egui::Ui, id: egui::Id, row: &Row, tree
     if resp.clicked_by(egui::PointerButton::Primary) {
         resp.request_focus();
     }
+    if let (Some(active), Some(rect), Some(left)) = (row.active, r.rect, r.label_left) {
+        // Keep the opposite corner free for the prescribed-motion arrow.
+        let centre = pos2(left - 19.0, rect.center().y + 5.0);
+        ui.painter().circle_filled(centre, 5.0, t.panel);
+        if active {
+            ui.painter().circle_filled(centre, 3.5, t.ok);
+        } else {
+            ui.painter().circle_stroke(centre, 3.0, Stroke::new(1.5, t.text_dim));
+        }
+    }
     if row.moves
         && let (Some(rect), Some(label_left)) = (r.rect, r.label_left)
     {
@@ -962,7 +988,16 @@ fn item_row(app: &mut ModelApp, ui: &mut egui::Ui, id: egui::Id, mut row: Row, t
         Target::View(name) => row.selected = app.session.view.current.as_ref() == Some(name),
         _ => {}
     }
+    if let Target::Def(kind @ (Def::BoundaryCondition | Def::Load), name) = &target {
+        row.active = Some(app.session.model.steps().iter().any(|s| kind.active_in(s, name)));
+    }
     let r = draw_row(app, ui, id, &row, tree);
+    if let (Some(resp), Target::Def(kind @ (Def::BoundaryCondition | Def::Load), name)) = (&r.response, &target)
+        && resp.hovered()
+    {
+        let state = kind.activity(&app.session.model, name);
+        resp.clone().on_hover_text(format!("{name} — {state}\nRight-click → Active in step"));
+    }
     // A right click selects the row its menu acts on (another item's highlight would say the
     // menu is about that one).
     if r.response.as_ref().is_some_and(egui::Response::secondary_clicked) {
@@ -1022,7 +1057,7 @@ fn item_icon(m: &Model, kind: Def, name: &str) -> (&'static str, bool) {
             None => (kind.icon(), false),
         },
         Def::Load => match m.loads().get(name) {
-            Some(l) if l.is_thermal() || matches!(l, fieldcraft_model::Load::Temperature { .. }) => (HEAT, false),
+            Some(l) if l.is_thermal() => (HEAT, false),
             _ => (kind.icon(), false),
         },
         _ => (kind.icon(), false),

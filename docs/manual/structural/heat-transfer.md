@@ -37,6 +37,23 @@ element as an equivalent load.
 Without `transient` the step is steady. For thermal stress, a `coupled_temperature_displacement`
 step lists the thermal and the mechanical conditions together and is solved by `solve.static`.
 
+### Applying a temperature to a group
+
+For a heat solve, choose **New Boundary Condition → Prescribed temperature** and select the
+group as the target. **New Load → Thermal expansion temperature** supplies a temperature
+for mechanical strain. It cannot hold the group at a temperature in a heat solve.
+
+The creation form selects **Active in step** when exactly one step is compatible. You can
+choose **Inactive** instead. When several steps fit, choose one explicitly. When none fit,
+create the definition first and assign it after creating the step. In **Loads & BCs**, a
+filled green dot means at least one step uses the item. A hollow dot means none does.
+Select the item to see the step names. Right-click **Active in step** to change membership.
+The eye controls visibility only. Solve again after a change to update the results.
+
+Scripts can pass `"activate_in": "Thermique"` to `model.boundary_condition.create` or
+`model.load.create` for an existing step. Omitting it leaves the definition inactive until
+a step lists it or `model.step.activate` assigns it.
+
 ## Parameters
 
 ### `solve.heat`

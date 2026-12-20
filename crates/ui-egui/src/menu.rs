@@ -196,8 +196,7 @@ pub enum Action {
 fn activity(app: &ModelApp, target: &Target) -> Vec<(String, bool)> {
     let steps = app.session.model.steps();
     match target {
-        Target::Def(Def::BoundaryCondition, n) => steps.iter().map(|s| (s.name.clone(), s.boundary_conditions.contains(n))).collect(),
-        Target::Def(Def::Load, n) => steps.iter().map(|s| (s.name.clone(), s.loads.contains(n))).collect(),
+        Target::Def(kind @ (Def::BoundaryCondition | Def::Load), n) => steps.iter().map(|s| (s.name.clone(), kind.active_in(s, n))).collect(),
         _ => Vec::new(),
     }
 }
@@ -1035,12 +1034,7 @@ impl ModelApp {
         }
         let m = &self.session.model;
         let users = kind.users(m, name);
-        let active = |s: &fieldcraft_model::Step| match kind {
-            Def::BoundaryCondition => s.boundary_conditions.contains(name),
-            Def::Load => s.loads.contains(name),
-            _ => false,
-        };
-        let steps = m.steps().iter().filter(|s| active(s)).map(|s| s.name.clone()).collect();
+        let steps = m.steps().iter().filter(|s| kind.active_in(s, name)).map(|s| s.name.clone()).collect();
         self.prompt = Some(crate::files::Prompt::Delete(DeleteAsk { kind: Deletable::Def(kind), name: name.to_string(), users, steps }));
     }
 

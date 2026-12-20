@@ -64,7 +64,11 @@ pub fn rows(model: &Model, kind: Def, name: &str, units: &DisplaySystem) -> Opti
     }
     let shown = fieldcraft_engine::units::shown_params(&kind.command("create"), &v, units).ok()?;
     let obj = shown.as_object()?;
-    Some(command_rows(&kind.command("create"), obj, units))
+    let mut rows = command_rows(&kind.command("create"), obj, units);
+    if matches!(kind, Def::BoundaryCondition | Def::Load) {
+        rows.push(("Activity".into(), kind.activity(model, name)));
+    }
+    Some(rows)
 }
 
 /// Parameters of `command`, given in `units`, as (label, text) rows in its form's words and units;
