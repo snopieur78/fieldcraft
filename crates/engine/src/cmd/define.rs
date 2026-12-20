@@ -74,9 +74,12 @@ macro_rules! definition_commands {
 
 /// The parameters other than `name` and `amplitude`, read as a definition's JSON form, and the
 /// amplitude it names (`None` when left out, null or empty).
-fn fields_and_amplitude<T: DeserializeOwned>(p: &Value, what: &str) -> Result<(T, Option<String>)> {
+fn fields_and_amplitude<T: DeserializeOwned>(p: &Value, what: &str, creating: bool) -> Result<(T, Option<String>)> {
     let mut obj = p.as_object().cloned().ok_or_else(|| EngineError::Params(format!("the parameters of a {what} are a JSON object")))?;
     obj.remove("name");
+    if creating {
+        obj.remove("activate_in");
+    }
     let amplitude = match obj.remove("amplitude") {
         None | Some(Value::Null) => None,
         Some(Value::String(a)) if a.is_empty() => None,
@@ -91,19 +94,25 @@ fn fields_and_amplitude<T: DeserializeOwned>(p: &Value, what: &str) -> Result<(T
 /// conditions): `amplitude` names it, and an edit that leaves it out follows none.
 macro_rules! attached_definition_commands {
     ($what:literal, $ty:ty, $id:literal, $label:literal, $doc:literal, $form:expr, $delete_form:expr, $add:ident, $replace:ident, $remove:ident,
-     $attach:ident, $CREATE:ident, $EDIT:ident, $DELETE:ident, requires: $requires:expr, exists: $exists:ident) => {
+     $attach:ident, $activate:ident, $CREATE:ident, $EDIT:ident, $DELETE:ident, requires: $requires:expr, exists: $exists:ident) => {
         pub const $CREATE: CommandSpec = CommandSpec {
             id: concat!("model.", $id, ".create"),
             label: concat!("New ", $label),
-            params: concat!($doc, " — fails if the name is taken"),
-            form: Some($form),
+            params: concat!(
+                $doc,
+                " — optional `activate_in` names a step to activate it in at creation. Omit for inactive. Fails if the name is taken"
+            ),
+            form: Some(&super::forms::with_activation($form)),
             kind: CommandKind::Model,
             requires: $requires,
             run: |s: &mut Session, p: &Value| {
                 let n = name(p)?;
-                let (value, amplitude) = fields_and_amplitude::<$ty>(p, $what)?;
+                let (value, amplitude) = fields_and_amplitude::<$ty>(p, $what, true)?;
                 s.model.$add(n, value)?;
                 s.model.$attach(n, amplitude.as_deref())?;
+                if let Some(step) = opt::<&str>(p, "activate_in")? {
+                    s.model.$activate(step, n, true)?;
+                }
         Ok(json!({"name": n}))
             },
         };
@@ -111,12 +120,12 @@ macro_rules! attached_definition_commands {
             id: concat!("model.", $id, ".edit"),
             label: concat!("Edit ", $label),
             params: concat!($doc, " — replaces the existing definition of that name"),
-            form: Some($form),
+            form: Some(&$form),
             kind: CommandKind::Model,
             requires: &[Requirement::$exists],
             run: |s: &mut Session, p: &Value| {
                 let n = name(p)?;
-                let (value, amplitude) = fields_and_amplitude::<$ty>(p, $what)?;
+                let (value, amplitude) = fields_and_amplitude::<$ty>(p, $what, false)?;
                 // Let go of the old amplitude first: the new kind may take none.
                 s.model.$attach(n, None)?;
                 s.model.$replace(n, value)?;
@@ -511,13 +520,14 @@ attached_definition_commands!(
     BoundaryCondition,
     "boundary_condition",
     "Boundary Condition",
-    r#"{"name": "clamp", "type": "fixed", "target": {"set": "root"} | {"reference_point": "RP"}} | {"name", "type": "displacement", "target", "values": [u1, u2, u3, ur1, ur2, ur3] (null leaves a degree of freedom free)} | {"name", "type": "symmetry", "target", "plane": "x|y|z" | {"normal": [nx, ny, nz]} (the plane's normal; an inclined plane holds n · u = 0 and the rotations about its in-plane axes)} | {"name", "type": "perfect_conductor", "target": {"set": "…"} (element faces: E × n = 0)} | {"name", "type": "conductor", "target": {"set": "…"}, "conductivity": 5.8e7 (electrical conductivity: S/m in every preset, or with its unit, "58 MS/m"), "permeability": 1 (relative, default 1)} (element faces of an unmeshed metal wall: cavity steps hold it as a perfect conductor and give each mode's quality factor from the power it absorbs through its surface resistance; driven steps take it by its surface impedance) | {"name", "type": "waveguide_port", "target": {"set": "…"}, "port": 1} (the element faces of a waveguide's cross-section where a driven step's mode enters and leaves; ports numbered 1 to 64) | {"name", "type": "absorbing", "target": {"set": "…"}} (element faces of the model's outer boundary where a driven step's waves leave as into open space) | {"name", "type": "matched_layer", "target": {"set": "…"}, "reflection": 1e-6} (elements of a shell around the rest of the model's box where a driven step's waves decay; reflection between 0 and 1, at normal incidence there and back) | {"name", "type": "frictionless", "target": {"set": "…"}} (element faces, flat or curved, or a 2D model's element edges: the motion normal to them is held at zero, along them free) | {"name", "type": "cylindrical", "target": {"set": "…"}, "origin": [x, y, z] (a point on the axis), "axis": [ax, ay, az], "radial": 0, "axial": null, "tangential": 0} (each node held about the axis in any of its radial, axial and tangential displacements, at zero or a value; null or left out is free; a node on the axis holds only its axial one); "amplitude": "ramp" (optional, a displacement or a temperature: its value times the amplitude's factor at each time of an explicit dynamic or transient heat step; refused in steps without a time) — active in the steps that list it (model.step.activate)"#,
+    r#"{"name": "Hot", "type": "temperature", "target": {"set": "wall"}, "value": 100} (prescribed temperature in heat transfer and coupled steps) | {"name": "clamp", "type": "fixed", "target": {"set": "root"} | {"reference_point": "RP"}} | {"name", "type": "displacement", "target", "values": [u1, u2, u3, ur1, ur2, ur3] (null leaves a degree of freedom free)} | {"name", "type": "symmetry", "target", "plane": "x|y|z" | {"normal": [nx, ny, nz]} (the plane's normal; an inclined plane holds n · u = 0 and the rotations about its in-plane axes)} | {"name", "type": "perfect_conductor", "target": {"set": "…"} (element faces: E × n = 0)} | {"name", "type": "conductor", "target": {"set": "…"}, "conductivity": 5.8e7 (electrical conductivity: S/m in every preset, or with its unit, "58 MS/m"), "permeability": 1 (relative, default 1)} (element faces of an unmeshed metal wall: cavity steps hold it as a perfect conductor and give each mode's quality factor from the power it absorbs through its surface resistance; driven steps take it by its surface impedance) | {"name", "type": "waveguide_port", "target": {"set": "…"}, "port": 1} (the element faces of a waveguide's cross-section where a driven step's mode enters and leaves; ports numbered 1 to 64) | {"name", "type": "absorbing", "target": {"set": "…"}} (element faces of the model's outer boundary where a driven step's waves leave as into open space) | {"name", "type": "matched_layer", "target": {"set": "…"}, "reflection": 1e-6} (elements of a shell around the rest of the model's box where a driven step's waves decay; reflection between 0 and 1, at normal incidence there and back) | {"name", "type": "frictionless", "target": {"set": "…"}} (element faces, flat or curved, or a 2D model's element edges: the motion normal to them is held at zero, along them free) | {"name", "type": "cylindrical", "target": {"set": "…"}, "origin": [x, y, z] (a point on the axis), "axis": [ax, ay, az], "radial": 0, "axial": null, "tangential": 0} (each node held about the axis in any of its radial, axial and tangential displacements, at zero or a value; null or left out is free; a node on the axis holds only its axial one); "amplitude": "ramp" (optional, a displacement or a temperature: its value times the amplitude's factor at each time of an explicit dynamic or transient heat step; refused in steps without a time) — active in the steps that list it (model.step.activate)"#,
     super::forms::BOUNDARY_CONDITION,
     super::forms::BOUNDARY_CONDITION_DELETE,
     add_boundary_condition,
     replace_boundary_condition,
     remove_boundary_condition,
     set_boundary_condition_amplitude,
+    set_boundary_condition_active,
     BOUNDARY_CONDITION_CREATE,
     BOUNDARY_CONDITION_EDIT,
     BOUNDARY_CONDITION_DELETE,
@@ -537,6 +547,7 @@ attached_definition_commands!(
     replace_load,
     remove_load,
     set_load_amplitude,
+    set_load_active,
     LOAD_CREATE,
     LOAD_EDIT,
     LOAD_DELETE,
@@ -1144,6 +1155,23 @@ pub(crate) mod tests {
         assert!(s.execute("model.rename", &json!({"kind": "partition", "from": "a", "to": "b"})).is_err());
         s.execute("edit.undo", &json!({})).unwrap();
         assert!(s.model.step("Bend").is_some() && s.model.step("Load").is_none());
+    }
+
+    #[test]
+    fn creating_and_activating_is_one_undoable_change() {
+        let mut s = Session::default();
+        defined_bar(&mut s);
+        let mut p = json!({"name":"weight","type":"gravity","acceleration":[0,0,-1],"activate_in":"missing"});
+        assert!(s.execute("model.load.create", &p).is_err());
+        assert!(s.model.load("weight").is_none());
+        p["activate_in"] = json!("Bend");
+        s.execute("model.load.create", &p).unwrap();
+        assert!(s.model.step("Bend").unwrap().loads.contains("weight"));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert!(s.model.load("weight").is_none());
+        assert!(!s.model.step("Bend").unwrap().loads.contains("weight"));
+        s.execute("edit.redo", &json!({})).unwrap();
+        assert!(s.model.step("Bend").unwrap().loads.contains("weight"));
     }
 
     #[test]
