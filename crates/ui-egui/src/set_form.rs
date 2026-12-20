@@ -484,7 +484,8 @@ pub(crate) fn pick_hint(app: &ModelApp) -> String {
         By::Box => format!("Drag a box around {what}."),
         _ => format!("Click {what}."),
     };
-    format!("{how} Shift adds, Cmd or Ctrl toggles; Esc clears the picks, then closes the form.")
+    let keys = if app.dialog.as_ref().is_some_and(|d| is_set_form(d.command)) { "Picks add to the group. Shift removes." } else { "Shift adds." };
+    format!("{how} {keys} Cmd or Ctrl toggles. Esc clears the picks, then closes the form.")
 }
 
 /// The picked box's lines: the count (with the cap when reached) and where the picks are and
@@ -678,6 +679,9 @@ pub(crate) fn show(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Re
             small_label(ui, "By");
             // The bar places its segment by the response; the form needs no rect of it.
             let _ = by_segment(app, ui, true);
+            if app.pick.tool.by != By::Ids {
+                small_label(ui, "Add by default · Shift removes · Esc clears");
+            }
             if app.pick.tool.by == By::Ids {
                 let mut text = app.pick.tool.ids.clone();
                 let hint = if matches!(app.pick.filter, Filter::ElementFaces | Filter::ElementEdges) { "1-20:3, 25:1" } else { "1-40, 77, 80-96" };

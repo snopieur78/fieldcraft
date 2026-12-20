@@ -82,7 +82,8 @@ Open **Interactions → Thermal Couplings → New Element Group…** or **Geomet
 The browser lists the saved names under **Groups (Sets)**. Edit a group there to update the
 region used by every definition that names it.
 
-1. Choose **Elements** and click or drag a box. Shift adds picks and Ctrl or Cmd toggles them.
+1. Choose **Elements** and click or drag a box. Picks accumulate. Hold Shift to remove
+   items, Ctrl or Cmd to toggle them, or press Esc to clear the selection.
    Switch to **Ids** to review or change the list, for example `12-16, 23`. Correct any missing
    numbers before saving.
 2. Keep **Volume** for a heat source. To define an interface, choose the local face number
