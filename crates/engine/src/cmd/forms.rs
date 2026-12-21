@@ -2284,12 +2284,55 @@ const ENC_EPS: Field =
 const WALL: Field = group("", "Group", &[ENC_SET.req(), ENC_EPS.req()]);
 const WALLS: Field = list("surfaces", "Groups", &WALL, fieldcraft_model::enclosure::MAX_GROUPS)
     .help("One entry per group of solid elements or faces. Use separate groups for different finishes.");
+const CAP_NODE: Field = int("", "Node", 1, u32::MAX as i64).req();
+const CAP: Field = group(
+    "",
+    "Virtual boundary",
+    &[
+        tagged(
+            "",
+            "Behaviour",
+            "kind",
+            &[
+                variant("specular", "Specular mirror", &[]),
+                variant(
+                    "opening",
+                    "Opening to ambient",
+                    &[
+                        num("temperature", "Radiation temperature", D::Temperature)
+                            .help("External black surroundings. Leave blank when using a time history."),
+                        rows_up_to(
+                            "history",
+                            "Temperature history",
+                            &[num("time", "Time", D::Time).req(), num("temperature", "Temperature", D::Temperature).req()],
+                            fieldcraft_model::enclosure::MAX_RING,
+                        )
+                        .help("Transient only. Enter two or more points instead of a constant temperature."),
+                    ],
+                ),
+            ],
+        )
+        .req()
+        .def("\"specular\"")
+        .help("A mirror reflects rays without heat exchange. An opening exchanges radiation with the exterior."),
+        int("rim", "Rim number", 1, fieldcraft_model::enclosure::MAX_GROUPS as i64)
+            .help("Leave blank for all remaining rims. Numbered rims start at 1, sorted by centre Z, Y, X."),
+        reference("face_group", "Virtual face group", C::Set)
+            .help("Optional existing surface group instead of an automatic rim. The faces serve only as optical boundaries."),
+        flag("plane", "Use three nodes as a plane")
+            .help("Trace the free edges in the plane through the three nodes. A single open chain closes with a straight chord."),
+        list("nodes", "Boundary nodes", &CAP_NODE, fieldcraft_model::enclosure::MAX_RING)
+            .help("Optional manual closure on a plane. Give nodes along its perimeter without repeating the first. Leave rim number blank."),
+    ],
+);
+const CLOSURES: Field = list("closures", "Virtual boundaries", &CAP, fieldcraft_model::enclosure::MAX_GROUPS)
+    .help("Leave empty for a closed cavity. Add a mirror or an ambient opening only on intentional gaps.");
 const RAYS: Field = int("rays_per_face", "Rays per face", 256, 65536)
     .def("4096")
     .help("Use a power of two. Increase for small targets or narrow gaps, and check convergence.");
 const ENC_NAME: Field = reference("name", "Radiative enclosure", C::RadiativeEnclosure).help("Choose an existing enclosure.").req();
-pub const ENC_CREATE: &[Field] = &[NAME, ENC_MODE, ENC_SET, ENC_EPS, WALLS, RAYS];
-pub const ENC_EDIT: &[Field] = &[ENC_NAME, ENC_MODE, ENC_SET, ENC_EPS, WALLS, RAYS];
+pub const ENC_CREATE: &[Field] = &[NAME, ENC_MODE, ENC_SET, ENC_EPS, WALLS, CLOSURES, RAYS];
+pub const ENC_EDIT: &[Field] = &[ENC_NAME, ENC_MODE, ENC_SET, ENC_EPS, WALLS, CLOSURES, RAYS];
 pub const ENC_DELETE: &[Field] = existing!("Radiative enclosure", C::RadiativeEnclosure);
 pub const ENC_SURFACE: &[Field] = &[
     NAME,
@@ -2297,7 +2340,7 @@ pub const ENC_SURFACE: &[Field] = &[
         .help("Choose all enclosing solids and obstacles together. The new group stores only the detected faces.")
         .req(),
 ];
-pub const ENC_CHECK: &[Field] = &[ENC_SET.req()];
+pub const ENC_CHECK: &[Field] = &[ENC_SET.req(), CLOSURES];
 pub const ENC_FACTORS: &[Field] = &[ENC_NAME, reference("step", "Heat transfer step", C::Step).help("Optional when there is one thermal step.")];
 
 const TABLE_ROWS: Field =

@@ -744,7 +744,7 @@ pub static CATALOGUE: &[Capability] = &[
     ).row_only(),
     ready_more(
         "interaction.enclosure", "Radiative Enclosure", Interactions, "Constraints",
-        "Exchange radiation among solid face groups in a closed diffuse gray cavity",
+        "Exchange radiation among diffuse gray walls with optional specular mirrors and ambient openings",
         &["interaction.enclosure.edit","interaction.enclosure.delete","interaction.enclosure.surface","interaction.enclosure.check","interaction.enclosure.factors"],
     ).row_only(),
     ready_more(

@@ -29,7 +29,7 @@ mod step;
 pub use datum::edit_params as datum_edit_params;
 pub use datum::preview as datum_preview;
 pub use fieldcraft_mesh::relax::{ElementChange, Moved as NodeMoved};
-pub use fieldcraft_solver::heat::enclosure::{Inspection as EnclosureInspection, inspect as inspect_enclosure};
+pub use fieldcraft_solver::heat::enclosure::{Inspection as EnclosureInspection, inspect as inspect_enclosure, inspect_with as inspect_boundaries};
 pub use hex::detect as hex_detect;
 pub use mesh::analytic_surfaces;
 pub use midsurface::{proposal as midsurface_proposal, summary as midsurface_summary};
