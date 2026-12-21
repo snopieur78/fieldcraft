@@ -6,7 +6,14 @@ et ne conduisent donc pas la chaleur entre eux.
 
 ## Lancer le calcul
 
-Depuis la racine du dépôt, exécuter la recette pour construire le modèle,
+Depuis la racine du dépôt, ouvrir le modèle sans résultats puis lancer
+**Solve → Heat Transfer** et consulter les puissances dans **Results**.
+
+```sh
+cargo run -p fieldcraft -- examples/thermal-enclosure/cube.fc
+```
+
+En ligne de commande, exécuter la recette pour construire le modèle,
 extraire les facteurs de forme et résoudre le cas stationnaire.
 
 ```sh
@@ -18,6 +25,13 @@ par groupe avec **+ Add**. Chaque ligne associe un groupe de faces à son
 émissivité. Toutes les faces du groupe partagent cette émissivité et chacune
 conserve sa propre radiosité. La sélection de l’enceinte dans l’arbre surligne
 les groupes concernés. L’enceinte intervient dans chaque étape thermique.
+
+Pour régénérer le fichier sans résultats, remplacer les deux dernières
+commandes de la recette par la commande suivante.
+
+```json
+{"command":"file.save_as","params":{"path":"examples/thermal-enclosure/cube.fc","results":false}}
+```
 
 ## Vérifier le résultat
 
