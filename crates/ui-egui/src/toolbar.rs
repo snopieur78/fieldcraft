@@ -104,7 +104,14 @@ const NO_ICON: &str = "ui.blank";
 // Keep the full Constraints menu (including table generation and edits) available.
 const THERMAL_MENU: &str = "interactions/Thermal Couplings";
 const THERMAL_BUTTON: &str = "interaction.thermal";
-const THERMAL_ENTRIES: [&str; 4] = [THERMAL_BUTTON, "interaction.thermal.radiative", "interaction.enclosure", "model.conductivity_table.create"];
+const THERMAL_ENTRIES: [&str; 6] = [
+    THERMAL_BUTTON,
+    "interaction.thermal.radiative",
+    "interaction.enclosure",
+    "interaction.enclosure.surface",
+    "interaction.enclosure.check",
+    "model.conductivity_table.create",
+];
 
 /// The icon a button draws: the entry's own, or [`NO_ICON`] for a coming-soon entry (its greyed
 /// label and milestone badge say what it will be).

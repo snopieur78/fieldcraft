@@ -4,7 +4,58 @@ Six blocs Hex8 indépendants entourent une cavité de 1 m de côté. Leurs faces
 intérieures coïncident le long des arêtes. Les blocs ne partagent aucun nœud
 et ne conduisent donc pas la chaleur entre eux.
 
-## Lancer le calcul
+## Définir une enceinte à partir d’un groupe de surfaces
+
+```sh
+cargo run -p fieldcraft -- examples/thermal-enclosure/cube-groupe.fc
+```
+
+Le groupe `Cavite-interieure` contient les six faces qui bordent le vide.
+Les six groupes individuels servent encore à imposer les températures.
+Pour refaire la manipulation, supprimer uniquement l’interaction `Cavite`.
+
+1. Pour créer ton propre groupe, choisir **Element faces**, sélectionner les
+   faces côté vide, puis enregistrer la sélection avec **New Element Group**.
+   Inclure les deux côtés exposés des ailettes et leur sommet. Chaque face 2D
+   utilise les nœuds de son solide. Les coques autonomes ne sont pas prises
+   en charge par le solveur thermique.
+2. Sélectionner le groupe dans **Groups (Sets)**. Dans **Interactions →
+   Thermal Couplings → Check Enclosure Normals**, vérifier que les flèches
+   vont de la matière vers le vide. Sur les parois, elles entrent dans la
+   boîte. Sur un dissipateur, elles sortent des ailettes. Si une flèche
+   rouge signale une fuite ou un revers, contrôler les faces sélectionnées
+   et les ouvertures. Le sens découle du solide qui porte la face.
+3. Dans **Radiative Enclosure**, choisir **Single group**, sélectionner
+   `Cavite-interieure` et entrer une émissivité de 1. Le contrôle des
+   normales est aussi disponible directement dans ce formulaire. La
+   fermeture et les sondes de visibilité sont vérifiées avant validation.
+   Le calcul effectue ensuite le lancer complet des rayons.
+4. Lancer **Solve → Heat Transfer**. Avec six faces noires, une à 400 K
+   et cinq à 300 K, la puissance **Between faces in group** doit valoir
+   **992,3155 W**, soit σ A (400⁴ − 300⁴). C’est la somme des pertes nettes
+   des faces qui cèdent de la chaleur. Le bilan signé du groupe est nul.
+
+### Extraire un groupe de faces sur une géométrie complexe
+
+Rassembler les éléments des parois et du dissipateur dans un même groupe
+de volumes. Dans **Interactions → Thermal Couplings → Create Enclosure
+Surface Group**, choisir ce groupe comme source. Pour le cube, utiliser
+`Solides` et donner un nouveau nom au groupe de sortie. Vérifier les six
+flèches puis valider. Le groupe créé contient uniquement les faces
+détectées. Il est modifiable dans **Groups (Sets)**. Contrôler à nouveau
+la sélection après un remaillage.
+
+Les interfaces internes entre éléments voisins sont écartées. La détection
+de la peau extérieure utilise des rayons et la connexité des faces.
+Vérifier le résultat en présence de plusieurs cavités ou de contacts
+complexes. Sur un grand maillage, les flèches sont échantillonnées à
+l’écran et chaque face est contrôlée. Les faces choisies explicitement
+restent prioritaires si **Include parent elements** est coché.
+
+La recette `recipe-groupe.json` part de `cube.fc` et enregistre la variante
+à groupe unique dans `cube-groupe.fc`.
+
+## Lancer le calcul avec plusieurs émissivités
 
 Depuis la racine du dépôt, ouvrir le modèle sans résultats puis lancer
 **Solve → Heat Transfer** et consulter les puissances dans **Results**.
@@ -20,8 +71,8 @@ extraire les facteurs de forme et résoudre le cas stationnaire.
 cargo run -p fieldcraft-cli -- run examples/thermal-enclosure/recipe.json --results
 ```
 
-Dans **Interactions → Thermal Couplings → Radiative Enclosure**, ajouter une ligne
-par groupe avec **+ Add**. Chaque ligne associe un groupe de faces à son
+Dans **Interactions → Thermal Couplings → Radiative Enclosure**, choisir
+**Multiple groups** et ajouter une ligne par groupe avec **+ Add**. Chaque ligne associe un groupe de faces à son
 émissivité. Toutes les faces du groupe partagent cette émissivité et chacune
 conserve sa propre radiosité. La sélection de l’enceinte dans l’arbre surligne
 les groupes concernés. L’enceinte intervient dans chaque étape thermique.

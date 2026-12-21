@@ -2285,6 +2285,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn enclosure_previews_selected_surface_group_before_creation() {
+        let mut app = ModelApp::new(Session::default());
+        let mut script: Value = serde_json::from_str(include_str!("../../../examples/thermal-enclosure/recipe.json")).unwrap();
+        script.as_array_mut().unwrap().retain(|p| matches!(p["command"].as_str(),Some(c) if !c.starts_with("interaction.") && c!="solve.heat"));
+        app.run_script(&script).unwrap();
+        let grouped: Value = serde_json::from_str(include_str!("../../../examples/thermal-enclosure/recipe-groupe.json")).unwrap();
+        app.run("model.set.create", grouped[2]["params"].clone()).unwrap();
+        app.selected = Some((Def::Set, "Cavite-interieure".into()));
+        app.open_form("interaction.enclosure.check", json!({}));
+        assert_eq!(app.selected_sets(), ["Cavite-interieure"]);
+        assert_eq!(app.overlay().1.on_top.len(), 6 * 5);
+        assert_eq!(app.run_dialog().unwrap()["ok"], true);
+        app.selected = Some((Def::Set, "Cavite-interieure".into()));
+        app.open_form("interaction.enclosure", json!({"name":"Box","emissivity":0.74}));
+        assert_eq!(app.selected_sets(), ["Cavite-interieure"]);
+        app.run_dialog().unwrap();
+        let (cmd, p) = Def::RadiativeEnclosure.edit(&app.session.model, "Box", app.session.units()).unwrap();
+        app.open_form(&cmd, p);
+        let params: Value = serde_json::from_str(&app.dialog.as_ref().unwrap().text).unwrap();
+        assert_eq!(params["definition"], "single");
+        assert_eq!(params["emissivity"], 0.74);
+        app.run_dialog().unwrap();
+    }
+
+    #[test]
     fn enclosure_edit_round_trip_and_group_preview() {
         let mut app = ModelApp::new(Session::default());
         app.run_script(&fieldcraft_engine::sample::cantilever_mesh()).unwrap();

@@ -1543,6 +1543,9 @@ fn heat_flows(ui: &mut egui::Ui, flows: &Value, units: &fieldcraft_model::Displa
                 last = Some(name);
             }
             row(ui, wall["group"].as_str().unwrap_or("?"), wall["power_out"].as_f64());
+            if let Some(q) = wall["internal_transfer"].as_f64() {
+                row(ui, "Between faces in group", Some(q));
+            }
         }
     }
     if let Some(transfers) = flows["transfers"].as_array() {
