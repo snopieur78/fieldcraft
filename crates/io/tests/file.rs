@@ -441,6 +441,7 @@ fn the_view_state_round_trips_and_is_checked() {
 fn heat_result() -> fieldcraft_solver::HeatResult {
     fieldcraft_solver::HeatResult {
         last_increment: None,
+        enclosure_flows: vec![],
         transfers: vec![],
         step: "Heat".into(),
         nodes: vec![1, 2, 3],

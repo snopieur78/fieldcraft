@@ -57,6 +57,7 @@
 //! mean is exact for linear elements, so the nodal temperatures are exact (H. S. Carslaw, J. C.
 //! Jaeger, *Conduction of Heat in Solids*, 2nd ed., Oxford 1959, §1.7).
 
+pub mod enclosure;
 mod interface;
 pub use interface::geometric_gap;
 use std::borrow::Cow;
@@ -161,6 +162,7 @@ pub struct HeatMesh {
     /// The materials with temperature tables (heat transfer is then nonlinear).
     pub variables: Vec<Variable>,
     interfaces: Vec<interface::Interface>,
+    enclosures: Vec<enclosure::BoxExchange>,
 }
 
 impl HeatMesh {
@@ -212,7 +214,8 @@ impl HeatMesh {
             .iter()
             .map(|l| model.node(*l).map(|n| n.xyz).ok_or_else(|| Error::Invalid(format!("node {l} is missing"))))
             .collect::<Result<_>>()?;
-        let mut mesh = HeatMesh { labels, xyz, elements: Vec::with_capacity(elements.len()), layout, variables, interfaces: Vec::new() };
+        let mut mesh =
+            HeatMesh { labels, xyz, elements: Vec::with_capacity(elements.len()), layout, variables, interfaces: Vec::new(), enclosures: Vec::new() };
         for (label, kind, nodes, conductivity, capacity, variable) in elements {
             let idx: Vec<usize> = nodes.iter().filter_map(|n| mesh.layout.node(*n)).collect();
             let xyz = idx.iter().filter_map(|i| mesh.xyz.get(*i).copied()).collect();
@@ -359,6 +362,8 @@ pub struct HeatResult {
     pub loads: Vec<LoadFlow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transfers: Vec<InterfaceFlow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enclosure_flows: Vec<enclosure::WallFlow>,
     /// Heat supplied by fluxes, convection, radiation and sources (at the end temperatures), and the total
     /// reaction heat flow; in a steady state they cancel.
     pub applied_total: f64,
@@ -823,6 +828,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
     };
     let mut mesh = HeatMesh::new(model, resolved, limits.max_dofs)?;
     mesh.interfaces = interface::build(model, resolved, &mesh, limits)?;
+    mesh.enclosures = enclosure::build(model, resolved, &mesh, step, limits)?;
     let solids = mesh.elements.iter().map(|e| e.nodes.as_slice());
     let graph = if mesh.interfaces.is_empty() {
         NodeGraph::new(mesh.labels.len(), solids)
@@ -839,6 +845,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
     let followed = prescribed_amplitudes(model, resolved, &mesh, step)?;
     // The prescribed values, rescaled at every increment when some follow an amplitude.
     let mut values: Vec<f64> = if followed.is_empty() { Vec::new() } else { fixed.iter().map(|v| v.unwrap_or(0.0)).collect() };
+    let prescribed_any = fixed.iter().any(Option::is_some);
     let held = fixed.iter().flatten().fold(0.0_f64, |m, v| m.max(*v));
     let order = fill_reducing_order(&mesh.xyz, &graph.adjacency);
     let budget = Budget { max_bytes: limits.max_factor_entries.saturating_mul(8), pattern_entries: graph.entries(&mesh.layout), matrices: 1 };
@@ -853,6 +860,14 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
         mesh.update(t);
     }
     let HeatSystem { k, c, f, exchange: boundary, sun, scaled: supplied } = assemble(model, resolved, &mesh, &graph, step, transient.is_some())?;
+    if (transient.is_none() || c.is_none())
+        && !mesh.enclosures.is_empty()
+        && !prescribed_any
+        && boundary.is_empty()
+        && !step.loads.iter().any(|name| matches!(model.load(name), Some(Load::Convection { .. })))
+    {
+        return Err(Error::Invalid("closed steady enclosure needs an external heat sink or prescribed temperature".into()));
+    }
     if (transient.is_none() || c.is_none()) && !(supplied.is_empty() && followed.is_empty()) {
         return Err(Error::Invalid(
             "heat loads or temperatures that follow an amplitude need a transient heat transfer step: a steady one has no time".into(),
@@ -871,6 +886,9 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
             let every = (steps.saturating_mul(n) / MAX_TEMPERATURE_VALUES.max(1)).saturating_add(1);
             let mut t = vec![tr.initial_temperature; n];
             let mut nonlinear_loss = exchange(&p.boundary, &p.mesh.layout, &t, 0., None)?.0;
+            for enc in &p.mesh.enclosures {
+                enc.exchange(&t, interface::Assembly { loss: &mut nonlinear_loss, tangent: None })?;
+            }
             for gap in p.mesh.interfaces.iter().filter(|g| g.nonlinear()) {
                 gap.exchange(&t, Some(interface::Assembly { loss: &mut nonlinear_loss, tangent: None }))?;
             }
@@ -973,7 +991,13 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
             (times, frames, rate, nonlinear_loss)
         }
         None => {
-            let gap_es: f64 = p.mesh.interfaces.iter().map(interface::Interface::radiation_area).sum();
+            let gap_es: f64 = p
+                .mesh
+                .interfaces
+                .iter()
+                .map(interface::Interface::radiation_area)
+                .chain(p.mesh.enclosures.iter().map(enclosure::BoxExchange::radiation_area))
+                .sum();
             let start = if gap_es > 0. {
                 // A radiation-only gap has zero conductance at 0 K. Seed it from
                 // the reservoirs and the black-body balance of incoming power.
@@ -1058,7 +1082,7 @@ impl Problem<'_> {
     fn cap(&self) -> usize {
         if !self.boundary.is_empty() {
             MAX_RADIATION_ITERATIONS.min(self.limits.max_newton_iterations)
-        } else if self.mesh.interfaces.iter().any(interface::Interface::nonlinear) {
+        } else if !self.mesh.enclosures.is_empty() || self.mesh.interfaces.iter().any(interface::Interface::nonlinear) {
             MAX_PICARD_ITERATIONS.min(self.limits.max_newton_iterations)
         } else {
             MAX_PICARD_ITERATIONS
@@ -1098,7 +1122,7 @@ impl Problem<'_> {
     /// than [`PICARD_TOLERANCE`] from those its properties were taken at. At most
     /// [`Problem::cap`] solves. Returns T and r(T) only after both criteria are met.
     fn settle<'f>(&mut self, start: Vec<f64>, s: f64, system: impl Fn(&Problem) -> Result<(Cow<'f, Csr>, Vec<f64>)>) -> Result<(Vec<f64>, Vec<f64>)> {
-        let gaps = self.mesh.interfaces.iter().any(interface::Interface::nonlinear);
+        let gaps = !self.mesh.enclosures.is_empty() || self.mesh.interfaces.iter().any(interface::Interface::nonlinear);
         let nonlinear_faces = !self.boundary.is_empty() || gaps;
         let variable = !self.mesh.variables.is_empty();
         let cap = self.cap();
@@ -1133,6 +1157,9 @@ impl Problem<'_> {
             let mut m = a.as_ref().clone();
             let mut jt;
             (lost, jt) = exchange(&self.boundary, &self.mesh.layout, &t, self.time, Some((&mut m, s)))?;
+            for enc in &self.mesh.enclosures {
+                enc.exchange(&t, interface::Assembly { loss: &mut lost, tangent: Some((&mut m, &self.mesh.layout, s, &mut jt)) })?;
+            }
             for gap in self.mesh.interfaces.iter().filter(|g| g.nonlinear()) {
                 gap.exchange(&t, Some(interface::Assembly { loss: &mut lost, tangent: Some((&mut m, &self.mesh.layout, s, &mut jt)) }))?;
             }
@@ -1143,6 +1170,12 @@ impl Problem<'_> {
             let sizes = mul(&size, &t.iter().map(|v| v.abs()).collect::<Vec<_>>());
             let out: Vec<f64> = g.iter().zip(&at).zip(&lost).map(|((g, a), r)| g - a - s * r).collect();
             flows = g.iter().zip(&at).zip(&lost).fold(0.0_f64, |m, ((g, a), r)| m.max(g.abs() + a.abs() + s * r.abs()));
+            // A transient capacity term contains the full absolute temperature on
+            // both sides. For enclosures, use their difference for convergence
+            // so that a large stored energy cannot hide a small exchange.
+            if !self.mesh.enclosures.is_empty() && self.c.is_some() {
+                flows = g.iter().zip(&at).zip(&lost).fold(0.0_f64, |m, ((g, a), r)| m.max((g - a).abs() + s * r.abs()));
+            }
             let terms: Vec<f64> = g.iter().zip(&sizes).zip(&lost).map(|((g, c), r)| g.abs() + c + s * r.abs()).collect();
             // (A tie's weights may be negative, so a restricted size can only come out smaller:
             // stricter, never looser.)
@@ -1235,6 +1268,10 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
     let reaction = s.eqs.reactions_of(&residual);
     let reaction_total: f64 = reaction.iter().sum();
     let (flux, elements) = fluxes(&s.mesh, t)?;
+    let mut enclosure_flows = vec![];
+    for enc in &s.mesh.enclosures {
+        enclosure_flows.extend(enc.flows(t)?);
+    }
     let transfers = s.mesh.interfaces.iter().map(|i| i.flow(t)).collect::<Result<_>>()?;
     // Measured against the gross heat flows, which cancel in the net sums.
     let scale = reaction.iter().chain(&s.f).chain(&s.nonlinear_loss).map(|v| v.abs()).sum::<f64>();
@@ -1259,6 +1296,7 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
         reaction,
         loads,
         transfers,
+        enclosure_flows,
         applied_total,
         reaction_total,
         last_increment,

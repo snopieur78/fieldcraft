@@ -419,6 +419,7 @@ mod tests {
         let count = nodes.len();
         let heat = fieldcraft_solver::HeatResult {
             last_increment: None,
+            enclosure_flows: vec![],
             transfers: vec![],
             step: "Bend".into(),
             nodes,

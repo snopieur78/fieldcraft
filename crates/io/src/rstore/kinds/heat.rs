@@ -38,6 +38,8 @@ struct Head {
     last_increment: Option<fieldcraft_solver::heat::IncrementBalance>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     transfers: Vec<fieldcraft_solver::heat::InterfaceFlow>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    enclosure_flows: Vec<fieldcraft_solver::heat::enclosure::WallFlow>,
 }
 
 /// Checks the result, then writes it.
@@ -68,7 +70,13 @@ pub(super) fn write_unchecked<S: WriteStore + ?Sized>(
     write_summary(store, w, "applied_total", &[r.applied_total])?;
     write_summary(store, w, "reaction_total", &[r.reaction_total])?;
     write_loads(store, w, &r.loads)?;
-    let head = Head { step: r.step.clone(), stats: r.stats.clone(), last_increment: r.last_increment, transfers: r.transfers.clone() };
+    let head = Head {
+        step: r.step.clone(),
+        stats: r.stats.clone(),
+        last_increment: r.last_increment,
+        transfers: r.transfers.clone(),
+        enclosure_flows: r.enclosure_flows.clone(),
+    };
     Ok((head_value(&head, "the heat head")?, frames))
 }
 
@@ -86,6 +94,7 @@ pub fn read<S: ReadStore + ?Sized>(r: &StepReader<'_, S>) -> Result<HeatResult> 
         step: head.step,
         last_increment: head.last_increment,
         transfers: head.transfers,
+        enclosure_flows: head.enclosure_flows,
         nodes,
         times,
         frames,
@@ -143,6 +152,9 @@ pub fn check(h: &HeatResult) -> Result<()> {
             || !(b.duration * b.stored).is_finite())
     {
         return Err(Error::Invalid("invalid last heat increment".into()));
+    }
+    if h.enclosure_flows.iter().any(|t| !(t.area > 0. && t.area.is_finite() && t.power.is_finite() && t.raw_error.is_finite() && t.raw_error >= 0.)) {
+        return Err(Error::Invalid("invalid enclosure result".into()));
     }
     if h.transfers.iter().any(|t| !(t.area > 0.0 && t.area.is_finite() && t.power.is_finite()) || t.components.is_some_and(|c| !c.is_finite())) {
         return Err(Error::Invalid("invalid thermal interface area or power".into()));

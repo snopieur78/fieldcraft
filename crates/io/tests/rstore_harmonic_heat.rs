@@ -79,6 +79,13 @@ fn harmonic_no_frames() -> HarmonicResult {
 fn heat() -> HeatResult {
     HeatResult {
         last_increment: Some(fieldcraft_solver::heat::IncrementBalance { duration: 1.0, theta: 0.5, supplied: 10.0, stored: 19.5 }),
+        enclosure_flows: vec![fieldcraft_solver::heat::enclosure::WallFlow {
+            enclosure: "box".into(),
+            group: "wall".into(),
+            area: 1.,
+            power: -20.,
+            raw_error: 0.01,
+        }],
         transfers: vec![fieldcraft_solver::heat::InterfaceFlow {
             name: "gap".into(),
             radiative_coupling: Some("radiation".into()),
@@ -118,6 +125,7 @@ fn heat() -> HeatResult {
 fn heat_transient() -> HeatResult {
     HeatResult {
         last_increment: None,
+        enclosure_flows: vec![],
         transfers: vec![],
         step: "Transient".into(),
         nodes: vec![1, 2],
