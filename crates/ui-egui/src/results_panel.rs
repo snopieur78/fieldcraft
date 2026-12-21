@@ -1529,6 +1529,22 @@ fn heat_flows(ui: &mut egui::Ui, flows: &Value, units: &fieldcraft_model::Displa
     }
     row(ui, "Reactions", flows["reactions"].as_f64());
     row(ui, "Imbalance", flows["imbalance"].as_f64());
+    if let Some(walls) = flows["enclosure_flows"].as_array() {
+        let mut last = None;
+        for wall in walls {
+            let name = wall["enclosure"].as_str().unwrap_or("?");
+            if last != Some(name) {
+                kit::text(
+                    ui,
+                    &titled(&format!("{name} · net radiation out of solid"), unit_of(Quantity::Power, units).as_deref()),
+                    kit::Text::Heading("fc_enclosure"),
+                );
+                row(ui, "Max. row error before balancing", wall["raw_error"].as_f64());
+                last = Some(name);
+            }
+            row(ui, wall["group"].as_str().unwrap_or("?"), wall["power_out"].as_f64());
+        }
+    }
     if let Some(transfers) = flows["transfers"].as_array() {
         kit::text(ui, &titled("Internal transfer A → B", unit_of(Quantity::Power, units).as_deref()), kit::Text::Heading("fc_heat_transfers"));
         for transfer in transfers {

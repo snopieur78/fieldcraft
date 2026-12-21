@@ -13,6 +13,10 @@ fn conductive(id: &str) -> bool {
     matches!(id, "interaction.thermal" | "interaction.thermal.edit")
 }
 
+pub fn enclosure(id: &str) -> bool {
+    matches!(id, "interaction.enclosure" | "interaction.enclosure.edit")
+}
+
 pub fn active(id: &str) -> bool {
     conductive(id) || matches!(id, "interaction.thermal.radiative" | "interaction.thermal.radiative.edit")
 }
@@ -22,7 +26,8 @@ pub fn active(id: &str) -> bool {
 pub fn accepts_group(id: &str, fields: &Fields) -> impl Fn(&fieldcraft_model::Set) -> bool + use<> {
     use fieldcraft_model::Entity;
     let heat = matches!(id, "model.load.create" | "model.load.edit") && is(fields, "type", "heat_source");
-    let coupling = active(id) || (load_form(id) && matches!(fields.get("type").and_then(Value::as_str), Some("convection" | "solar_flux")));
+    let coupling =
+        enclosure(id) || active(id) || (load_form(id) && matches!(fields.get("type").and_then(Value::as_str), Some("convection" | "solar_flux")));
     move |group| {
         (!heat && !coupling)
             || (heat && !group.elements.is_empty())

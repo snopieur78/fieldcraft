@@ -3013,8 +3013,11 @@ impl ModelApp {
             return (scene, self.pick.overlay.1.clone());
         }
         let sets = self.selected_sets();
-        let thermal = self.dialog.as_ref().is_some_and(|d| thermal_form::active(d.command))
-            || matches!(self.selected, Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling, _)));
+        let thermal = self.dialog.as_ref().is_some_and(|d| thermal_form::active(d.command) || thermal_form::enclosure(d.command))
+            || matches!(
+                self.selected,
+                Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling | browser::Def::RadiativeEnclosure, _))
+            );
         let cut = self.partition_preview();
         let merge = self.merge_preview();
         let relax_key = self.dialog.as_ref().filter(|d| d.command == "mesh.node.relax").map(|d| d.text.clone());
@@ -3259,12 +3262,19 @@ impl ModelApp {
         if self.dialog.as_ref().is_some_and(|d| set_form::is_set_form(d.command)) {
             return Vec::new();
         }
+        if let Some(d) = self.dialog.as_ref().filter(|d| thermal_form::enclosure(d.command)) {
+            let params = serde_json::from_str::<Value>(&d.text).unwrap_or(Value::Null);
+            return params["surfaces"].as_array().into_iter().flatten().filter_map(|s| s["set"].as_str().map(str::to_owned)).collect();
+        }
         if let Some(d) = self.dialog.as_ref().filter(|d| thermal_form::active(d.command)) {
             let params = serde_json::from_str::<Value>(&d.text).unwrap_or(Value::Null);
             return ["surface_a", "surface_b"].into_iter().filter_map(|k| params.get(k)?.as_str().map(str::to_owned)).collect();
         }
         match &self.selected {
             Some((browser::Def::Set, name)) => vec![name.clone()],
+            Some((browser::Def::RadiativeEnclosure, name)) => {
+                self.session.model.radiative_enclosures().get(name).map(|c| c.surfaces.iter().map(|s| s.set.clone()).collect()).unwrap_or_default()
+            }
             Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling, name)) => {
                 self.session.model.thermal_coupling(name).map(|c| vec![c.surface_a.clone(), c.surface_b.clone()]).unwrap_or_default()
             }
