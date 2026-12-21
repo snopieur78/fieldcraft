@@ -1,0 +1,8 @@
+[
+  {"command":"file.open","params":{"path":"examples/thermal-enclosure/cube.fc"}},
+  {"command":"interaction.enclosure.delete","params":{"name":"Cavite"}},
+  {"command":"model.set.create","params":{"name":"Cavite-interieure","faces":[{"element":1,"face":4},{"element":2,"face":6},{"element":3,"face":5},{"element":4,"face":3},{"element":5,"face":2},{"element":6,"face":1}]}},
+  {"command":"interaction.enclosure.check","params":{"set":"Cavite-interieure"}},
+  {"command":"interaction.enclosure","params":{"name":"Cavite","set":"Cavite-interieure","emissivity":1}},
+  {"command":"file.save_as","params":{"path":"examples/thermal-enclosure/cube-groupe.fc","results":false}}
+]

@@ -745,7 +745,7 @@ pub static CATALOGUE: &[Capability] = &[
     ready_more(
         "interaction.enclosure", "Radiative Enclosure", Interactions, "Constraints",
         "Exchange radiation among solid face groups in a closed diffuse gray cavity",
-        &["interaction.enclosure.edit","interaction.enclosure.delete","interaction.enclosure.factors"],
+        &["interaction.enclosure.edit","interaction.enclosure.delete","interaction.enclosure.surface","interaction.enclosure.check","interaction.enclosure.factors"],
     ).row_only(),
     ready_more(
         "model.conductivity_table.create", "Conductivity Table", Interactions, "Constraints",

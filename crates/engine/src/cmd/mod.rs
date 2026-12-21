@@ -29,6 +29,7 @@ mod step;
 pub use datum::edit_params as datum_edit_params;
 pub use datum::preview as datum_preview;
 pub use fieldcraft_mesh::relax::{ElementChange, Moved as NodeMoved};
+pub use fieldcraft_solver::heat::enclosure::{Inspection as EnclosureInspection, inspect as inspect_enclosure};
 pub use hex::detect as hex_detect;
 pub use mesh::analytic_surfaces;
 pub use midsurface::{proposal as midsurface_proposal, summary as midsurface_summary};
@@ -238,6 +239,8 @@ pub static ALL: &[CommandSpec] = &[
     contact::ENC_CREATE,
     contact::ENC_EDIT,
     contact::ENC_DELETE,
+    contact::ENC_SURFACE,
+    contact::ENC_CHECK,
     contact::ENC_FACTORS,
     conductivity::CREATE,
     conductivity::EDIT,

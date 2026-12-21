@@ -2275,24 +2275,29 @@ pub const RADIATIVE_EDIT: &[Field] = &[
 ];
 pub const RADIATIVE_DELETE: &[Field] = existing!("Radiative coupling", C::RadiativeThermalCoupling);
 
-const WALL: Field = group(
-    "",
-    "Wall",
-    &[
-        reference("set", "Face group", C::Set).help("Choose the solid faces bordering the cavity.").req(),
-        above("emissivity", "Emissivity", D::None, 0., 1.).help("Diffuse gray emissivity, above zero and at most one.").req(),
-    ],
-);
-const WALLS: Field = list("surfaces", "Walls", &WALL, fieldcraft_model::enclosure::MAX_GROUPS)
-    .help("Add face groups forming a closed cavity. Shared edges must match and every face must point into the cavity.")
-    .req();
+const ENC_MODE: Field = choice("definition", "Definition", &[("single", "Single group"), ("multiple", "Multiple groups")])
+    .help("Use one group for the entire enclosure or assign different emissivities by group.");
+const ENC_SET: Field = reference("set", "Surface group", C::Set)
+    .help("Select the faces bordering the cavity. A solid element group can also supply the inner skin automatically.");
+const ENC_EPS: Field =
+    above("emissivity", "Emissivity", D::None, 0., 1.).help("Diffuse gray emissivity for all faces in this group, above zero and at most one.");
+const WALL: Field = group("", "Group", &[ENC_SET.req(), ENC_EPS.req()]);
+const WALLS: Field = list("surfaces", "Groups", &WALL, fieldcraft_model::enclosure::MAX_GROUPS)
+    .help("One entry per group of solid elements or faces. Use separate groups for different finishes.");
 const RAYS: Field = int("rays_per_face", "Rays per face", 256, 65536)
     .def("4096")
     .help("Use a power of two. Increase for small targets or narrow gaps, and check convergence.");
 const ENC_NAME: Field = reference("name", "Radiative enclosure", C::RadiativeEnclosure).help("Choose an existing enclosure.").req();
-pub const ENC_CREATE: &[Field] = &[NAME, WALLS, RAYS];
-pub const ENC_EDIT: &[Field] = &[ENC_NAME, WALLS, RAYS];
+pub const ENC_CREATE: &[Field] = &[NAME, ENC_MODE, ENC_SET, ENC_EPS, WALLS, RAYS];
+pub const ENC_EDIT: &[Field] = &[ENC_NAME, ENC_MODE, ENC_SET, ENC_EPS, WALLS, RAYS];
 pub const ENC_DELETE: &[Field] = existing!("Radiative enclosure", C::RadiativeEnclosure);
+pub const ENC_SURFACE: &[Field] = &[
+    NAME,
+    reference("set", "Source group", C::Set)
+        .help("Choose all enclosing solids and obstacles together. The new group stores only the detected faces.")
+        .req(),
+];
+pub const ENC_CHECK: &[Field] = &[ENC_SET.req()];
 pub const ENC_FACTORS: &[Field] = &[ENC_NAME, reference("step", "Heat transfer step", C::Step).help("Optional when there is one thermal step.")];
 
 const TABLE_ROWS: Field =

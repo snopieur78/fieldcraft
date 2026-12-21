@@ -341,13 +341,20 @@ pub const THERMAL_DELETE: CommandSpec = CommandSpec {
 };
 
 fn enclosure(p: &Value) -> Result<fieldcraft_model::RadiativeEnclosure> {
+    let multiple = p.get("surfaces").is_some();
+    let mode = opt::<&str>(p, "definition")?.unwrap_or(if multiple { "multiple" } else { "single" });
+    let surfaces = match mode {
+        "single" if !multiple => vec![fieldcraft_model::EnclosureSurface { set: super::req(p, "set")?, emissivity: super::req(p, "emissivity")? }],
+        "multiple" if p.get("set").is_none() && p.get("emissivity").is_none() => super::req(p, "surfaces")?,
+        _ => return Err(EngineError::Params("Choose a single set with emissivity or a list of groups in surfaces.".into())),
+    };
     Ok(fieldcraft_model::RadiativeEnclosure {
-        surfaces: super::req(p, "surfaces")?,
+        surfaces,
         rays_per_face: opt(p, "rays_per_face")?.unwrap_or_else(fieldcraft_model::enclosure::default_rays),
     })
 }
 
-const ENC_DOC: &str = r#"{"name":"Cavity","surfaces":[{"set":"Lid","emissivity":0.8},{"set":"Walls","emissivity":0.6}],"rays_per_face":4096} — closed, opaque diffuse gray enclosure in every thermal step. Select linear planar solid face groups with outward normals pointing into the cavity. Match shared edges exactly. Use a power of two from 256 to 65536."#;
+const ENC_DOC: &str = r#"{"name":"Cavity","set":"Inner faces","emissivity":0.8,"rays_per_face":4096} — single group of solid elements or cavity faces. For multiple emissivities replace set and emissivity with "surfaces":[{"set":"Housing","emissivity":0.8},{"set":"Fins","emissivity":0.6}]. The optional definition is single or multiple. Closed, matching edges and linear planar faces required. Rays per face are a power of two from 256 to 65536."#;
 
 pub const ENC_CREATE: CommandSpec = CommandSpec {
     id: "interaction.enclosure",
@@ -388,6 +395,44 @@ pub const ENC_DELETE: CommandSpec = CommandSpec {
         Ok(json!({"name":n}))
     },
 };
+pub const ENC_SURFACE: CommandSpec = CommandSpec {
+    id: "interaction.enclosure.surface",
+    label: "Create Enclosure Surface Group",
+    params: r#"{"name":"Inner faces","set":"All solids"} — save the detected cavity faces as an editable surface group, including exposed obstacles. Select all enclosing solids together. Check the selection after remeshing."#,
+    form: Some(super::forms::ENC_SURFACE),
+    kind: CommandKind::Model,
+    requires: &[Requirement::Set],
+    run: |s, p| {
+        let n = name(p)?;
+        let report = super::inspect_enclosure(&s.model, &[super::req(p, "set")?])?;
+        if let Some(issue) = report.issue {
+            return Err(EngineError::Params(issue));
+        }
+        let count = report.normals.len();
+        let faces = report.normals.into_iter().map(|f| f.face).collect();
+        s.model.add_set(n, Set { faces, ..Default::default() })?;
+        Ok(json!({"name":n,"faces":count}))
+    },
+};
+
+pub const ENC_CHECK: CommandSpec = CommandSpec {
+    id: "interaction.enclosure.check",
+    label: "Check Enclosure Normals",
+    params: r#"{"set":"Inner faces"} — check closure and probe the emitting side of each face before creating an enclosure. Returns unit normals and the first issue. No thermal step required."#,
+    form: Some(super::forms::ENC_CHECK),
+    kind: CommandKind::Session,
+    requires: &[Requirement::Set],
+    run: |s, p| {
+        let report = super::inspect_enclosure(&s.model, &[super::req(p, "set")?])?;
+        let faces = report
+            .normals
+            .iter()
+            .map(|n| json!({"element":n.face.element,"face":n.face.face,"normal":n.direction,"sees_front":n.sees_front}))
+            .collect::<Vec<_>>();
+        Ok(json!({"ok":report.issue.is_none(),"issue":report.issue,"count":faces.len(),"faces":faces}))
+    },
+};
+
 pub const ENC_FACTORS: CommandSpec = CommandSpec {
     id: "interaction.enclosure.factors",
     label: "Enclosure View Factors",
@@ -415,6 +460,37 @@ fn enclosure_recipe_matches_the_one_gray_wall_solution() {
     let power = |w: &Value| w["power_out"].as_f64().unwrap();
     assert!((power(&walls[0]) - 793.85241866).abs() < 1e-7);
     assert!(walls.iter().map(power).sum::<f64>().abs() < 1e-8);
+}
+
+#[test]
+fn enclosure_check_precedes_creation_and_keeps_each_face_temperature() {
+    let mut s = Session::default();
+    let mut script: Value = serde_json::from_str(include_str!("../../../../examples/thermal-enclosure/recipe.json")).unwrap();
+    script.as_array_mut().unwrap().retain(|p| matches!(p["command"].as_str(),Some(c) if !c.starts_with("interaction.") && c!="solve.heat"));
+    s.run_script(&script).unwrap();
+    let grouped: Value = serde_json::from_str(include_str!("../../../../examples/thermal-enclosure/recipe-groupe.json")).unwrap();
+    s.execute("model.set.create", &grouped[2]["params"]).unwrap();
+    let extracted = s.execute("interaction.enclosure.surface", &json!({"name":"Extracted","set":"Solides"})).unwrap();
+    assert_eq!(extracted["faces"], 6);
+    let skin = s.model.set("Extracted").unwrap();
+    assert!(skin.elements.is_empty());
+    assert_eq!(skin.faces, s.model.set("Cavite-interieure").unwrap().faces);
+    assert!(s.execute("interaction.enclosure.surface", &json!({"name":"Partial","set":"Gauche"})).is_err());
+    assert!(s.model.set("Partial").is_none());
+    let check = s.execute("interaction.enclosure.check", &grouped[3]["params"]).unwrap();
+    assert_eq!(check["ok"], true);
+    assert_eq!(check["count"], 6);
+    assert_eq!(check["faces"][0]["normal"], json!([1., 0., 0.]));
+    assert_eq!(s.execute("interaction.enclosure.check", &json!({"set":"Gauche"})).unwrap()["ok"], false);
+    assert!(s.model.radiative_enclosures().is_empty());
+    let mut p = grouped[4]["params"].clone();
+    s.execute("interaction.enclosure", &p).unwrap();
+    let solved = s.execute("solve.heat", &json!({"step":"Thermique"})).unwrap();
+    let q = &solved["heat_flows"]["enclosure_flows"][0];
+    assert!(q["power_out"].as_f64().unwrap().abs() < 1e-8);
+    assert!((q["internal_transfer"].as_f64().unwrap() - 992.315523325).abs() < 1e-7);
+    p["surfaces"] = json!([]);
+    assert!(s.execute("interaction.enclosure.edit", &p).is_err());
 }
 
 #[test]

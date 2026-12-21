@@ -1582,6 +1582,7 @@ pub fn heat_flows(h: &HeatResult, display: &DisplaySystem) -> Value {
                 .map(|v| {
                     json!({
                         "enclosure":v.enclosure,"group":v.group,"power_out":power(v.power),
+                        "internal_transfer":v.internal_transfer.map(power),
                         "area":shown(Quantity::Area,v.area,display),"raw_error":v.raw_error
                     })
                 })
