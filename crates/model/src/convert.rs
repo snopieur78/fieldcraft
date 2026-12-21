@@ -841,6 +841,7 @@ impl Model {
             contacts,
             ties,
             thermal_couplings,
+            radiative_enclosures: _,
             conductivity_tables,
             bonds,
             cyclic_symmetries,
@@ -1023,6 +1024,7 @@ impl Model {
         keep_map(&self.sections, &c.sections, &b.sections, &mut out.sections);
         keep_map(&self.reference_points, &c.reference_points, &b.reference_points, &mut out.reference_points);
         keep_map(&self.contacts, &c.contacts, &b.contacts, &mut out.contacts);
+        keep_map(&self.radiative_enclosures, &c.radiative_enclosures, &b.radiative_enclosures, &mut out.radiative_enclosures);
         keep_map(&self.thermal_couplings, &c.thermal_couplings, &b.thermal_couplings, &mut out.thermal_couplings);
         keep_map(&self.conductivity_tables, &c.conductivity_tables, &b.conductivity_tables, &mut out.conductivity_tables);
         keep_map(&self.ties, &c.ties, &b.ties, &mut out.ties);

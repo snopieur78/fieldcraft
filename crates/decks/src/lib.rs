@@ -127,6 +127,11 @@ pub(crate) fn fluid_step(format: &'static str, step: &str) -> Error {
 /// Reject physics the writers cannot represent, after step selection.
 pub(crate) fn check_step_support(format: &'static str, model: &Model) -> Result<()> {
     if model.steps().iter().any(|s| s.procedure.is_thermal())
+        && let Some(name) = model.radiative_enclosures().keys().next()
+    {
+        return Err(Error::Unsupported { format, what: format!("radiative enclosure `{name}`") });
+    }
+    if model.steps().iter().any(|s| s.procedure.is_thermal())
         && let Some(name) = model.thermal_couplings().keys().next()
     {
         return Err(Error::Unsupported { format, what: format!("thermal coupling `{name}`") });

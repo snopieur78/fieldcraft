@@ -60,6 +60,7 @@ pub mod linalg;
 pub mod line_axis;
 pub mod loads;
 pub use heat_load::{FilmLaw, SolarProfile, TemperatureBasis};
+pub mod enclosure;
 pub mod materials;
 mod mesh;
 pub mod mesh_plans;
@@ -93,6 +94,7 @@ pub use curves::{TableRange, TemperatureDependent, TemperatureTable};
 pub use cyclic::CyclicSymmetry;
 pub use datums::{Datum, Partition};
 pub use discrete::{Direction, Mass, PointMass, ResolvedDirection, ResolvedMass, ResolvedSpring, Spring};
+pub use enclosure::{EnclosureSurface, RadiativeEnclosure};
 pub use fluid_regions::{Depth, FluidRegion, PeriodicPair, RegionBoundary, RegionCondition};
 pub use fluid_zones::{ActuatorDisk, Axis, Fan, FanDirection, PorousZone, Resistance};
 pub use fluids::{
@@ -234,6 +236,8 @@ pub struct Model {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     thermal_couplings: BTreeMap<String, ThermalCoupling>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    radiative_enclosures: BTreeMap<String, RadiativeEnclosure>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     conductivity_tables: BTreeMap<String, TemperatureTable>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     bonds: BTreeMap<String, Bond>,
@@ -340,6 +344,8 @@ struct ModelData {
     ties: BTreeMap<String, Tie>,
     #[serde(default)]
     thermal_couplings: BTreeMap<String, ThermalCoupling>,
+    #[serde(default)]
+    radiative_enclosures: BTreeMap<String, RadiativeEnclosure>,
     #[serde(default)]
     conductivity_tables: BTreeMap<String, TemperatureTable>,
     #[serde(default)]
@@ -458,6 +464,9 @@ impl TryFrom<ModelData> for Model {
             m.add_conductivity_table(&n, v)?;
         }
         m.load_thermal_couplings(d.thermal_couplings)?;
+        for (name, c) in d.radiative_enclosures {
+            m.add_radiative_enclosure(&name, c)?;
+        }
         for (n, v) in d.bonds {
             m.add_bond(&n, v)?;
         }
@@ -668,6 +677,7 @@ impl Model {
             contacts: self.contacts.clone(),
             ties: self.ties.clone(),
             thermal_couplings: self.thermal_couplings.clone(),
+            radiative_enclosures: self.radiative_enclosures.clone(),
             conductivity_tables: self.conductivity_tables.clone(),
             bonds: self.bonds.clone(),
             cyclic_symmetries: self.cyclic_symmetries.clone(),
@@ -748,7 +758,7 @@ impl Model {
     }
 
     /// Counts of each kind of definition, for summaries.
-    pub fn definition_counts(&self) -> [(&'static str, usize); 29] {
+    pub fn definition_counts(&self) -> [(&'static str, usize); 30] {
         [
             ("sets", self.sets.len()),
             ("materials", self.materials.len()),
@@ -758,6 +768,7 @@ impl Model {
             ("contacts", self.contacts.len()),
             ("ties", self.ties.len()),
             ("thermal_couplings", self.thermal_couplings.len()),
+            ("radiative_enclosures", self.radiative_enclosures.len()),
             ("conductivity_tables", self.conductivity_tables.len()),
             ("bonds", self.bonds.len()),
             ("cyclic_symmetries", self.cyclic_symmetries.len()),

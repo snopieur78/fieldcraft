@@ -339,6 +339,9 @@ impl Model {
                 crate::ContactSurfaces::General { surface } => swap_opt(surface, from, to),
             }
         }
+        for s in self.radiative_enclosures.values_mut().flat_map(|c| &mut c.surfaces) {
+            swap(&mut s.set, from, to);
+        }
         for c in self.thermal_couplings.values_mut() {
             swap(&mut c.surface_a, from, to);
             swap(&mut c.surface_b, from, to);
