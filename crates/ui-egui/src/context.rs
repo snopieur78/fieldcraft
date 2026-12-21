@@ -746,12 +746,8 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                     crate::thermal_form::load_note(ui, spec_id, given, &units);
                     if let Some(status) = &enclosure_status {
                         match status {
-                            Ok(n) => {
-                                kit::status_line(
-                                    ui,
-                                    &format!("{n} faces · closed surface. Normal probes passed. Arrows point out of the solid."),
-                                    kit::StatusTone::Dim,
-                                );
+                            Ok(message) => {
+                                kit::status_line(ui, message, kit::StatusTone::Dim);
                             }
                             Err(msg) if spec_id == "interaction.enclosure.check" => {
                                 kit::status_line(ui, msg, kit::StatusTone::Error);
@@ -759,7 +755,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                             Err(_) => {
                                 kit::status_line(
                                     ui,
-                                    "Check the surface selection. Red arrows indicate an escape or a back face.",
+                                    "Check red rims and normals. Add a virtual boundary only for an intentional opening.",
                                     kit::StatusTone::Error,
                                 );
                             }

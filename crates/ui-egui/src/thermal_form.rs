@@ -239,10 +239,11 @@ pub fn enclosure_names(params: &Fields) -> Vec<String> {
 struct GroupCount {
     revision: u64,
     names: Vec<String>,
-    message: Result<usize, String>,
+    closures: Value,
+    message: Result<String, String>,
 }
 
-pub fn enclosure_status(ui: &egui::Ui, key: egui::Id, session: &Session, id: &str, fields: &Fields) -> Option<Result<usize, String>> {
+pub fn enclosure_status(ui: &egui::Ui, key: egui::Id, session: &Session, id: &str, fields: &Fields) -> Option<Result<String, String>> {
     if !enclosure_preview(id) {
         return None;
     }
@@ -251,23 +252,51 @@ pub fn enclosure_status(ui: &egui::Ui, key: egui::Id, session: &Session, id: &st
         return None;
     }
     let key = key.with("enclosure-count");
+    let closures = fields.get("closures").cloned().unwrap_or_else(|| json!([]));
     let revision = session.revision();
-    if let Some(c) = ui.data(|d| d.get_temp::<GroupCount>(key)).filter(|c| c.revision == revision && c.names == names) {
+    if let Some(c) = ui.data(|d| d.get_temp::<GroupCount>(key)).filter(|c| c.revision == revision && c.names == names && c.closures == closures) {
         return Some(c.message);
     }
-    let message = fieldcraft_engine::cmd::inspect_enclosure(&session.model, &names).map_err(|e| e.to_string()).and_then(|report| {
+    let Ok(rules) = serde_json::from_value::<Vec<fieldcraft_model::enclosure::Closure>>(closures.clone()) else {
+        return Some(Err("Complete the virtual boundary settings.".into()));
+    };
+    let message = fieldcraft_engine::cmd::inspect_boundaries(&session.model, &names, &rules).map_err(|e| e.to_string()).and_then(|report| {
         let n = report.normals.len();
         match report.issue {
-            None => Ok(n),
+            None => {
+                let ports = report.rims.len();
+                let mirrors = report.rims.iter().filter(|r| r.kind == Some(fieldcraft_model::enclosure::BoundaryKind::Specular)).count();
+                Ok(if ports == 0 {
+                    format!("{n} faces · closed surface. Normal probes passed.")
+                } else {
+                    format!("{n} faces · {mirrors} mirrors · {} ambient openings. Geometry checks passed.", ports - mirrors)
+                })
+            }
             Some(issue) => Err(format!("{n} faces · {issue}")),
         }
     });
-    ui.data_mut(|d| d.insert_temp(key, GroupCount { revision, names, message: message.clone() }));
+    ui.data_mut(|d| d.insert_temp(key, GroupCount { revision, names, closures, message: message.clone() }));
     Some(message)
 }
 
 pub fn normals(scene: &mut fieldcraft_render::Scene, report: &fieldcraft_engine::cmd::EnclosureInspection, t: &crate::theme::Tokens) {
     use fieldcraft_render::{SceneLine, Vec3};
+    for (i, rim) in report.rims.iter().enumerate() {
+        use fieldcraft_model::enclosure::BoundaryKind;
+        let (label, tint) = match rim.kind {
+            None => ("Open", t.error),
+            Some(BoundaryKind::Specular) => ("Mirror", t.accent),
+            Some(BoundaryKind::Opening) => ("Ambient", t.warm),
+        };
+        let color = crate::theme::rgb(tint);
+        for (&a, &b) in rim.points.iter().zip(rim.points.iter().cycle().skip(1)) {
+            scene.on_top.push(SceneLine { a: a.into(), b: b.into(), color, width: 3. });
+        }
+        if let Some(&p) = rim.points.first() {
+            let name = rim.number.map_or_else(|| format!("Polygon {}", i + 1), |r| format!("Rim {r}"));
+            scene.labels.push(fieldcraft_render::SceneLabel { p: p.into(), text: format!("{name} · {label}"), color });
+        }
+    }
     // Keep the preview legible on a dense mesh. Every face is still checked.
     let stride = report.normals.len().div_ceil(2048).max(1);
     for f in report.normals.iter().step_by(stride) {

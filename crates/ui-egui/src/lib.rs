@@ -3032,6 +3032,8 @@ impl ModelApp {
             .dialog
             .as_ref()
             .map_or_else(|| matches!(self.selected, Some((browser::Def::RadiativeEnclosure, _))), |d| thermal_form::enclosure_preview(d.command));
+        let caps =
+            enclosure.then(|| self.dialog.as_ref().map(|d| serde_json::from_str::<Value>(&d.text).ok().and_then(|v| v.get("closures").cloned())));
         let cut = self.partition_preview();
         let merge = self.merge_preview();
         let relax_key = self.dialog.as_ref().filter(|d| d.command == "mesh.node.relax").map(|d| d.text.clone());
@@ -3041,7 +3043,7 @@ impl ModelApp {
         // Over result contours the selection is an outline, as the hover is (#207).
         let fill = self.plot.1.is_none();
         let selected = hash(&|h| {
-            (scene, self.pick.generation, &sets, (thermal, enclosure), &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h)
+            (scene, self.pick.generation, &sets, (thermal, enclosure, &caps), &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h)
         });
         let key = hash(&|h| (selected, self.pick.hover_generation).hash(h));
         if self.pick.overlay.0 == Some(key) {
@@ -3058,7 +3060,17 @@ impl ModelApp {
                 s.tris.clear();
             }
             // Both sides of a thermal coupling use the same highlight as a selected set.
-            let cavity = enclosure.then(|| fieldcraft_engine::cmd::inspect_enclosure(&self.session.model, &sets).ok()).flatten();
+            let cavity = caps.and_then(|draft| {
+                let rules = match draft {
+                    Some(Some(values)) => serde_json::from_value(values).ok()?,
+                    Some(None) => vec![],
+                    None => {
+                        let (_, name) = self.selected.as_ref()?;
+                        self.session.model.radiative_enclosures().get(name)?.closures.clone()
+                    }
+                };
+                fieldcraft_engine::cmd::inspect_boundaries(&self.session.model, &sets, &rules).ok()
+            });
             if let Some(report) = &cavity {
                 thermal_form::normals(&mut s, report, &t);
             }
