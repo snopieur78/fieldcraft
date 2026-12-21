@@ -86,7 +86,7 @@ pub(super) fn resolve(model: &Model, sets: &[(&str, &ResolvedSet)], skin: &mut O
     Ok(result)
 }
 
-fn polygon(model: &Model, face: ElementFace, origin: &mut Option<[f64; 3]>) -> Result<Polygon> {
+pub(super) fn polygon(model: &Model, face: ElementFace, origin: &mut Option<[f64; 3]>) -> Result<Polygon> {
     let invalid = || Error::Invalid(format!("Select a solid surface. Check element {} face {}", face.element, face.face));
     let element = model.element(face.element).ok_or_else(invalid)?;
     let labels = model.face_nodes(face).ok_or_else(invalid)?;
@@ -115,7 +115,15 @@ pub struct FaceNormal {
     pub sees_front: bool,
 }
 
+/// Preview data in model coordinates. A rim without a kind is still open.
+pub struct Rim {
+    pub number: Option<usize>,
+    pub points: Vec<[f64; 3]>,
+    pub kind: Option<fieldcraft_model::enclosure::BoundaryKind>,
+}
+
 pub struct Inspection {
+    pub rims: Vec<Rim>,
     pub normals: Vec<FaceNormal>,
     pub issue: Option<String>,
 }
@@ -124,15 +132,44 @@ pub struct Inspection {
 /// created. Check orientation locally, since fins can face away from the
 /// centre of a concave enclosure. This does not compute view factors.
 pub fn inspect(model: &Model, names: &[String]) -> Result<Inspection> {
+    inspect_with(model, names, &[])
+}
+pub fn inspect_with(model: &Model, names: &[String], rules: &[fieldcraft_model::enclosure::Closure]) -> Result<Inspection> {
     let lists = group_faces(model, names)?;
     if let Some((name, _)) = names.iter().zip(&lists).find(|(_, s)| s.is_empty()) {
         return Err(Error::Invalid(format!("No cavity faces in group `{name}`. Select the inner faces of the walls.")));
     }
     let mut origin = None;
     let faces: Vec<_> = lists.into_iter().flatten().collect();
-    let polygons = faces.iter().map(|&face| polygon(model, face, &mut origin)).collect::<Result<Vec<_>>>()?;
+    let mut polygons = faces.iter().map(|&face| polygon(model, face, &mut origin)).collect::<Result<Vec<_>>>()?;
     let base = origin.ok_or_else(|| Error::Invalid("Select a surface group".into()))?;
-    let mut issue = super::closed(&polygons).err().map(|e| e.to_string());
+    let mut rims = vec![];
+    let world = |points: Vec<[f64; 3]>| points.into_iter().map(|p| add(p, base)).collect();
+    let mut issue = None;
+    if !rules.is_empty() {
+        match super::caps::make(model, base, &polygons, rules) {
+            Ok(caps) => {
+                for cap in caps {
+                    rims.push(Rim { number: cap.rim, points: world(cap.points), kind: Some(rules[cap.rule].kind) });
+                    polygons.extend(cap.facets)
+                }
+            }
+            Err(e) => issue = Some(e.to_string()),
+        }
+    }
+    if rims.is_empty()
+        && let Ok(found) = super::caps::detect(&polygons)
+    {
+        for (i, points) in found.into_iter().enumerate() {
+            rims.push(Rim { number: Some(i + 1), points: world(points), kind: None })
+        }
+        if issue.is_none() && !rims.is_empty() {
+            issue = Some(format!("{} open rim(s). Add a virtual boundary or check for missing walls.", rims.len()))
+        }
+    }
+    if issue.is_none() {
+        issue = super::closed(&polygons).err().map(|e| e.to_string());
+    }
     let tree = super::Tree::new(&polygons, &mut (0..polygons.len()).collect::<Vec<_>>());
     let fallback = super::samples(1);
     let mut normals = Vec::with_capacity(faces.len());
@@ -146,5 +183,5 @@ pub fn inspect(model: &Model, names: &[String]) -> Result<Inspection> {
         }
         normals.push(FaceNormal { face, center: add(base, p.center), direction: p.n, tangent: p.u, area: p.area, sees_front });
     }
-    Ok(Inspection { normals, issue })
+    Ok(Inspection { normals, issue, rims })
 }

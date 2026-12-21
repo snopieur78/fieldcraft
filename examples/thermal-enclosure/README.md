@@ -1,4 +1,85 @@
-# Enceinte radiative cubique
+# Enceintes radiatives
+
+## Virole ouverte avec un plan de symétrie
+
+```sh
+cargo run -p fieldcraft -- examples/thermal-enclosure/virole.fc
+```
+
+La virole a un rayon intérieur de 1 m et une hauteur de 1 m. Les 32 faces
+internes du groupe `Interieur` sont noires et maintenues à 126,85 °C.
+La coupe à mi-hauteur du tube complet est un miroir idéal. L’extrémité
+haute voit un environnement noir uniforme à 26,85 °C. La recette
+`virole.json` reconstruit le modèle puis demande les facteurs et la résolution.
+
+1. Dans **Interactions**, éditer **Cavite**. Vérifier les normales vers
+   l’axe et les deux contours dans la vue 3D. Sur une cavité ouverte,
+   créer le groupe par **Element faces** sur la peau intérieure. L’extraction
+   depuis les volumes suppose que la cavité est séparée de l’extérieur.
+2. Dans **Virtual boundaries**, le contour 1, en bas, est un **Specular
+   mirror**. Il réfléchit les rayons sans absorber ni émettre de chaleur.
+   Le contour 2, en haut, est une **Opening to ambient**. Une ouverture
+   physique vers l’extérieur doit conserver cet échange. Pour représenter
+   un tube de 1 m ouvert aux deux bouts, choisir ce type aux deux extrémités.
+3. Avec le modèle initial, lancer **Solve → Heat Transfer**. Pour 4 096
+   rayons par facette, la paroi perd environ **2 568,31 W**. La ligne
+   `Cavite · openings` vaut −2 568,31 W dans les apports au solide et la
+   réaction de température vaut +2 568,31 W. La puissance de la paroi et
+   celle de l’ouverture décrivent le même transfert. Doubler la perte
+   pour obtenir celle du tube symétrique complet de 2 m.
+
+Le miroir ramène certains rayons à leur ouverture de départ. Le facteur
+de retour vaut environ 0,17083 sur ce maillage. En dépliant la symétrie,
+on obtient le facteur entre deux disques coaxiaux identiques séparés de
+2 m, soit 0,17157 pour des cercles parfaits
+([Howell, C-40](https://www.thermalradiation.net/sectionc/C-40.html)).
+Le contour polygonal et l’échantillonnage expliquent une différence
+possible avec la limite analytique.
+
+### Demi-virole coupée dans la longueur
+
+```sh
+cargo run -p fieldcraft -- examples/thermal-enclosure/demi-virole.fc
+```
+
+Cette variante représente un tube de **1 m ouvert aux deux bouts**. Les
+deux demi-disques sont définis par les nœuds 1, 33, 65 et 3, 35, 67.
+Le miroir occupe le plan longitudinal. À 4 096 rayons par facette,
+on trouve **1 918,10 W** sur la moitié modélisée. Pour vérifier la
+symétrie, ouvrir `virole.fc` et remplacer les deux règles par une seule
+**Opening to ambient** à 26,85 °C sans numéro de contour. On obtient
+**3 839,47 W** pour ce tube complet. Le double du résultat de la
+demi-virole s’en écarte de moins de 0,1 %.
+
+### Définir les fermetures virtuelles
+
+Dans **Radiative Enclosure → Virtual boundaries**, utiliser **+ Add**
+pour chaque règle. Les fermetures n’ajoutent aucun degré de liberté
+thermique. Un contour libre sans règle empêche le calcul.
+
+- **Rim number** désigne un contour plan simple. Les numéros commencent à
+  1, par centre des sommets croissant en Z, puis Y, puis X. Vérifier les
+  repères après toute modification du groupe. Laisser le numéro vide pour
+  appliquer une règle à tous les contours restants.
+- **Virtual face group** utilise un groupe existant de faces orientées
+  vers la cavité comme frontière optique. Ne pas les inclure dans les
+  parois diffusantes de la même enceinte.
+- **Boundary nodes** permet de saisir dans l’ordre les nœuds du polygone
+  plan sans répéter le premier. Cocher **Use three nodes as a plane** pour
+  sélectionner avec trois nœuds non alignés un contour ou une seule chaîne
+  d’arêtes libres. Une chaîne se ferme par un segment droit. Pour une
+  demi-virole coupée dans la longueur, définir ainsi les deux demi-disques
+  puis fermer le rectangle restant avec un miroir.
+- Les groupes et les polygones explicites sont traités avant la numérotation
+  automatique. Utiliser des contours sans croisement, trou ni recouvrement.
+  Un contour gauche doit être découpé en plusieurs polygones plans.
+- Pour une ouverture, renseigner **Radiation temperature** ou, en régime
+  transitoire, **Temperature history** avec au moins deux instants croissants.
+  L’interpolation de température est linéaire et les valeurs aux extrémités
+  sont conservées hors de la table. Le modèle d’ouverture suit le
+  [manuel thermique ECSS, partie 2A](https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-31-01_Part2A.pdf).
+
+## Cube fermé
 
 Six blocs Hex8 indépendants entourent une cavité de 1 m de côté. Leurs faces
 intérieures coïncident le long des arêtes. Les blocs ne partagent aucun nœud
@@ -121,9 +202,9 @@ T⁴ = F × 400⁴ + (1 − F) × 300⁴ avec F ≈ 0,199825.
   convexes de solides linéaires. Les normales sortantes des solides doivent
   pointer vers le vide. Sélectionner également les surfaces des obstacles.
 - Les sommets de chaque arête commune doivent coïncider exactement. Éviter
-  les maillages non conformes sur ces arêtes, les ouvertures, les intersections
+  les maillages non conformes sur ces arêtes, les ouvertures non déclarées, les intersections
   de solides et le cumul d’un autre rayonnement sur la même face.
-- La commande `interaction.enclosure.factors` donne les facteurs directs par
+- La commande `interaction.enclosure.factors` donne les facteurs incluant les rebonds spéculaires par
   groupe, émetteurs en ligne et récepteurs en colonne. La diagonale peut être
   positive lorsqu’un groupe contient plusieurs faces qui se voient.
 - Le lancer de rayons de Sobol calcule la visibilité une fois par résolution.

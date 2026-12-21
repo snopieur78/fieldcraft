@@ -2285,6 +2285,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn enclosure_opening_temperature_and_mirror_survive_edit() {
+        let mut app = ModelApp::new(Session::default());
+        let mut script: Value = serde_json::from_str(include_str!("../../../examples/thermal-enclosure/virole.json")).unwrap();
+        let list = script.as_array_mut().unwrap();
+        list.truncate(list.len() - 2);
+        app.run_script(&script).unwrap();
+        let (cmd, p) = Def::RadiativeEnclosure.edit(&app.session.model, "Cavite", app.session.units()).unwrap();
+        assert_eq!(p["closures"][1]["temperature"], 26.85);
+        app.open_form(&cmd, p);
+        let preview = app.overlay().1;
+        assert!(preview.labels.iter().any(|label| label.text.contains("Mirror")));
+        assert!(preview.labels.iter().any(|label| label.text.contains("Ambient")));
+        app.run_dialog().unwrap();
+        assert_eq!(app.session.model.radiative_enclosures()["Cavite"].closures[1].temperature, Some(300.));
+    }
+
+    #[test]
     fn enclosure_previews_selected_surface_group_before_creation() {
         let mut app = ModelApp::new(Session::default());
         let mut script: Value = serde_json::from_str(include_str!("../../../examples/thermal-enclosure/recipe.json")).unwrap();

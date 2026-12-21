@@ -841,7 +841,7 @@ impl Model {
             contacts,
             ties,
             thermal_couplings,
-            radiative_enclosures: _,
+            radiative_enclosures,
             conductivity_tables,
             bonds,
             cyclic_symmetries,
@@ -881,6 +881,15 @@ impl Model {
             each(&mut rp.xyz, Q::Length, f);
         }
         contacts.values_mut().for_each(|c| c.friction.quantities(f));
+        for cap in radiative_enclosures.values_mut().flat_map(|e| &mut e.closures) {
+            if let Some(t) = &mut cap.temperature {
+                f(Q::Temperature, t)
+            }
+            for point in &mut cap.history {
+                f(Q::Time, &mut point.time);
+                f(Q::Temperature, &mut point.temperature);
+            }
+        }
         for c in thermal_couplings.values_mut() {
             f(Q::Length, &mut c.max_gap);
             if let Some(h) = &mut c.conductance {

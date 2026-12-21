@@ -114,17 +114,18 @@ fn parallel_plate_resistance_multiple_reflections_and_sign() {
         let b = BoxExchange {
             name: "plates".into(),
             groups: vec![],
+            openings: vec![],
             raw_error: 0.,
             patches: eps.into_iter().enumerate().map(|(i, eps)| Patch { nodes: vec![(i, 2.)], area: 2., eps, group: i }).collect(),
             links: vec![Link { a: 0, b: 1, w: 2. }],
         };
         for t in [[400., 300.], [300., 400.], [320., 320.], [0., 300.]] {
-            let (_, q) = b.powers(&t).unwrap();
+            let (_, q) = b.powers(&t, 0.).unwrap();
             let exact = 2. * STEFAN_BOLTZMANN * (t[0].powi(4) - t[1].powi(4)) / (1. / eps[0] + 1. / eps[1] - 1.);
             assert!((q[0] - exact).abs() < 1e-9);
             assert_eq!(q[0], -q[1]);
         }
-        assert!(b.powers(&[-1., 300.]).is_err());
+        assert!(b.powers(&[-1., 300.], 0.).is_err());
     }
 }
 #[test]

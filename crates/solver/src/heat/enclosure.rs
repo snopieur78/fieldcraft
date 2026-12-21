@@ -3,7 +3,9 @@
 //! face. Groups assign properties, never an isothermal constraint.
 //! Geometry is traced once per step. The sparse exchange graph stays
 //! separate from the structural pattern of the thermal Cholesky factor.
+mod caps;
 mod geometry;
+use fieldcraft_model::enclosure::{BoundaryKind, Closure, MAX_GROUPS};
 mod groups;
 use super::{HeatMesh, RADIATION_TOLERANCE, face_weights, interface::Assembly, solid_faces};
 use crate::{Error, Limits, Result, sparse::add_block};
@@ -13,7 +15,7 @@ use fieldcraft_fem::{
 };
 use fieldcraft_model::{Load, Model, Resolved, STEFAN_BOLTZMANN, Step, progress};
 use geometry::{Polygon, Tree, closed, samples};
-pub use groups::{FaceNormal, Inspection, group_faces, inspect};
+pub use groups::{FaceNormal, Inspection, Rim, group_faces, inspect, inspect_with};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
@@ -33,6 +35,7 @@ struct Link {
 pub(super) struct BoxExchange {
     name: String,
     groups: Vec<String>,
+    openings: Vec<Closure>,
     patches: Vec<Patch>,
     links: Vec<Link>,
     raw_error: f64,
@@ -57,27 +60,40 @@ pub struct WallFlow {
 // across a step. Never allocate a patch-by-patch square matrix.
 struct Budget {
     rays: usize,
+    bounces: usize,
     links: usize,
 }
 impl Budget {
     fn new(limits: &Limits) -> Self {
-        Self { rays: limits.max_factor_entries.min(1 << 26), links: (limits.max_result_values / 3).min(1 << 20) }
+        Self {
+            bounces: limits.max_factor_entries.min(1 << 26),
+            rays: limits.max_factor_entries.min(1 << 26),
+            links: (limits.max_result_values / 3).min(1 << 20),
+        }
     }
 }
 
 fn trace(p: &[Polygon], count: usize, budget: &mut Budget) -> Result<(Vec<Link>, f64)> {
     closed(p)?;
-    let tree = Tree::new(p, &mut (0..p.len()).collect::<Vec<_>>());
+    // Mirrors only redirect rays. They have neither radiosity rows nor
+    // heat capacity. Effective factors include returns to the emitter.
+    let emitters = p.iter().take_while(|f| !f.mirror).count();
+    let all = p;
+    let p = &all[..emitters];
+    let tree = Tree::new(all, &mut (0..all.len()).collect::<Vec<_>>());
     let samples = samples(count);
     let mut pairs = BTreeMap::new();
     progress::stage("Enclosure view factors", Some(p.len() as f64), "");
     // Batches cap temporary hit buffers even with very many workers.
     for begin in (0..p.len()).step_by(32) {
         progress::check()?;
-        let rows = fieldcraft_parallel::map(32.min(p.len() - begin), |i| tree.row(p, begin + i, &samples));
+        let rows = fieldcraft_parallel::map(32.min(p.len() - begin), |i| tree.row(all, begin + i, &samples));
         for (i, row) in rows.into_iter().enumerate() {
             let a = i + begin;
-            for (b, hits) in row? {
+            let row = row?;
+            budget.bounces =
+                budget.bounces.checked_sub(row.bounces).ok_or_else(|| Error::Limit("too many specular reflections. Reduce rays per face".into()))?;
+            for (b, hits) in row.hits {
                 let key = (a.min(b), a.max(b));
                 let entry = pairs.entry(key);
                 if matches!(entry, std::collections::btree_map::Entry::Vacant(_)) {
@@ -192,11 +208,52 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, step: &
                 polygons.push(poly);
             }
         }
+        let mut groups: Vec<_> = c.surfaces.iter().map(|s| s.set.clone()).collect();
+        let mut openings = Vec::new();
+        if !c.closures.is_empty() {
+            let mut mirrors = Vec::new();
+            let mut grouped = BTreeMap::new();
+            for cap in caps::make(model, origin.unwrap_or_default(), &polygons, &c.closures)? {
+                let rule = &c.closures[cap.rule];
+                if rule.kind == BoundaryKind::Specular {
+                    mirrors.extend(cap.facets);
+                    continue;
+                }
+                if !rule.history.is_empty() && matches!(step.procedure, fieldcraft_model::Procedure::HeatTransfer { transient: None }) {
+                    return Err(Error::Invalid(format!("{owner}: opening temperature history requires a transient heat step")));
+                }
+                let group = if let Some(&known) = grouped.get(&cap.rule) {
+                    known
+                } else {
+                    if groups.len() >= MAX_GROUPS {
+                        return Err(Error::Limit("too many radiative boundaries".into()));
+                    }
+                    let group = groups.len();
+                    if let Some(name) = &rule.face_group {
+                        grouped.insert(cap.rule, group);
+                        groups.push(format!("Opening {name}"));
+                    } else {
+                        groups.push(cap.rim.map_or_else(|| format!("Opening polygon {}", cap.rule + 1), |r| format!("Opening {r}")));
+                    }
+                    openings.push(rule.clone());
+                    group
+                };
+                budget.rays = budget
+                    .rays
+                    .checked_sub(cap.facets.len().saturating_mul(c.rays_per_face))
+                    .ok_or_else(|| Error::Limit("opening ray budget exceeded".into()))?;
+                for facet in cap.facets {
+                    patches.push(Patch { nodes: vec![], area: facet.area, eps: 1., group });
+                    polygons.push(facet);
+                }
+            }
+            polygons.extend(mirrors);
+        }
         let (links, raw_error) = trace(&polygons, c.rays_per_face, &mut budget).map_err(|e| match e {
             Error::Invalid(s) => Error::Invalid(format!("{owner}: {s}")),
             other => other,
         })?;
-        out.push(BoxExchange { name: name.clone(), groups: c.surfaces.iter().map(|s| s.set.clone()).collect(), patches, links, raw_error });
+        out.push(BoxExchange { name: name.clone(), groups, openings, patches, links, raw_error });
     }
     Ok(out)
 }
@@ -205,8 +262,20 @@ fn inner(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 impl BoxExchange {
+    pub fn reservoir(&self) -> Option<f64> {
+        self.openings.iter().filter_map(|c| c.ambient(0.)).reduce(f64::max)
+    }
+    pub fn opening_flow(&self, t: &[f64], time: f64) -> Result<Option<super::LoadFlow>> {
+        if self.openings.is_empty() {
+            return Ok(None);
+        }
+        let (_, q) = self.powers(t, time)?;
+        // External power enters the solid when the opening loses heat.
+        let heat = q.iter().zip(&self.patches).filter(|(_, p)| p.nodes.is_empty()).map(|(x, _)| x).sum();
+        Ok(Some(super::LoadFlow { name: format!("{} · openings", self.name), kind: "enclosure_opening".into(), heat }))
+    }
     pub fn radiation_area(&self) -> f64 {
-        self.patches.iter().map(|p| p.area * p.eps * STEFAN_BOLTZMANN).sum()
+        self.patches.iter().filter(|p| !p.nodes.is_empty()).map(|p| p.area * p.eps * STEFAN_BOLTZMANN).sum()
     }
     fn net(&self, j: &[f64]) -> Vec<f64> {
         let mut q = vec![0.; j.len()];
@@ -269,9 +338,15 @@ impl BoxExchange {
     // Lump the face integral using ∫N_i dA. Average T^4, not T. Freeze
     // incident irradiation in the diagonal tangent only. The residual
     // always includes the full multiple-reflection solution.
-    fn powers(&self, t: &[f64]) -> Result<(Vec<f64>, Vec<f64>)> {
+    fn powers(&self, t: &[f64], time: f64) -> Result<(Vec<f64>, Vec<f64>)> {
         let mut emission = Vec::with_capacity(self.patches.len());
         for p in &self.patches {
+            if p.nodes.is_empty() {
+                let j = p.group.saturating_sub(self.groups.len() - self.openings.len());
+                let temp = self.openings.get(j).and_then(|c| c.ambient(time)).ok_or_else(|| Error::Invalid("missing ambient temperature".into()))?;
+                emission.push(STEFAN_BOLTZMANN * temp.powi(4));
+                continue;
+            }
             let mut mean = 0.;
             for &(i, w) in &p.nodes {
                 let temp = t[i];
@@ -289,8 +364,8 @@ impl BoxExchange {
         Ok((emission, power))
     }
 
-    pub fn exchange(&self, t: &[f64], mut a: Assembly<'_>) -> Result<()> {
-        let (emission, power) = self.powers(t)?;
+    pub fn exchange(&self, t: &[f64], time: f64, mut a: Assembly<'_>) -> Result<()> {
+        let (emission, power) = self.powers(t, time)?;
         for (k, p) in self.patches.iter().enumerate() {
             for &(i, w) in &p.nodes {
                 let temp = t[i];
@@ -304,8 +379,8 @@ impl BoxExchange {
         }
         Ok(())
     }
-    pub fn flows(&self, t: &[f64]) -> Result<Vec<WallFlow>> {
-        let (_, power) = self.powers(t)?;
+    pub fn flows(&self, t: &[f64], time: f64) -> Result<Vec<WallFlow>> {
+        let (_, power) = self.powers(t, time)?;
         let mut walls: Vec<_> = self
             .groups
             .iter()
@@ -322,7 +397,10 @@ impl BoxExchange {
             walls[p.group].area += p.area;
             walls[p.group].power += q;
         }
-        if let [wall] = walls.as_mut_slice() {
+        walls.truncate(self.groups.len() - self.openings.len());
+        if self.openings.is_empty()
+            && let [wall] = walls.as_mut_slice()
+        {
             wall.internal_transfer = Some(power.iter().copied().filter(|q| *q > 0.).sum());
         }
         Ok(walls)

@@ -344,17 +344,24 @@ fn enclosure(p: &Value) -> Result<fieldcraft_model::RadiativeEnclosure> {
     let multiple = p.get("surfaces").is_some();
     let mode = opt::<&str>(p, "definition")?.unwrap_or(if multiple { "multiple" } else { "single" });
     let surfaces = match mode {
-        "single" if !multiple => vec![fieldcraft_model::EnclosureSurface { set: super::req(p, "set")?, emissivity: super::req(p, "emissivity")? }],
-        "multiple" if p.get("set").is_none() && p.get("emissivity").is_none() => super::req(p, "surfaces")?,
-        _ => return Err(EngineError::Params("Choose a single set with emissivity or a list of groups in surfaces.".into())),
+        "single" if !multiple && p.get("set").is_some() => {
+            vec![fieldcraft_model::EnclosureSurface { set: super::req(p, "set")?, emissivity: super::req(p, "emissivity")? }]
+        }
+        "multiple" if multiple && p.get("set").is_none() && p.get("emissivity").is_none() => super::req(p, "surfaces")?,
+        _ => {
+            return Err(EngineError::Params(
+                "For a radiative enclosure, give either a single `set` with `emissivity` or a list of groups in `surfaces`.".into(),
+            ));
+        }
     };
     Ok(fieldcraft_model::RadiativeEnclosure {
+        closures: opt(p, "closures")?.unwrap_or_default(),
         surfaces,
         rays_per_face: opt(p, "rays_per_face")?.unwrap_or_else(fieldcraft_model::enclosure::default_rays),
     })
 }
 
-const ENC_DOC: &str = r#"{"name":"Cavity","set":"Inner faces","emissivity":0.8,"rays_per_face":4096} — single group of solid elements or cavity faces. For multiple emissivities replace set and emissivity with "surfaces":[{"set":"Housing","emissivity":0.8},{"set":"Fins","emissivity":0.6}]. The optional definition is single or multiple. Closed, matching edges and linear planar faces required. Rays per face are a power of two from 256 to 65536."#;
+const ENC_DOC: &str = r#"{"name":"Cavity","set":"Inner faces","emissivity":0.8,"rays_per_face":4096} — single group of solid elements or cavity faces. For multiple emissivities replace set and emissivity with "surfaces":[{"set":"Housing","emissivity":0.8},{"set":"Fins","emissivity":0.6}]. The optional definition is single or multiple. Optional "closures":[{"kind":"specular","rim":1},{"kind":"opening","temperature":20}] closes rim 1 by symmetry and remaining rims to ambient. Instead of rim, use face_group, ordered nodes for a manual planar polygon, or plane=true with three nodes to trace coplanar edges. A transient opening may replace temperature with history entries containing time and temperature. Closed, matching edges and linear planar faces required. Rays per face are a power of two from 256 to 65536."#;
 
 pub const ENC_CREATE: CommandSpec = CommandSpec {
     id: "interaction.enclosure",
@@ -418,25 +425,27 @@ pub const ENC_SURFACE: CommandSpec = CommandSpec {
 pub const ENC_CHECK: CommandSpec = CommandSpec {
     id: "interaction.enclosure.check",
     label: "Check Enclosure Normals",
-    params: r#"{"set":"Inner faces"} — check closure and probe the emitting side of each face before creating an enclosure. Returns unit normals and the first issue. No thermal step required."#,
+    params: r#"{"set":"Inner faces","closures":[{"kind":"specular"}]} — omit closures to find open rims. Specify virtual boundaries as in interaction.enclosure to check closure and probe the emitting side of each face before creating an enclosure. Returns unit normals and the first issue. No thermal step required."#,
     form: Some(super::forms::ENC_CHECK),
     kind: CommandKind::Session,
     requires: &[Requirement::Set],
     run: |s, p| {
-        let report = super::inspect_enclosure(&s.model, &[super::req(p, "set")?])?;
+        let rules: Vec<fieldcraft_model::enclosure::Closure> = opt(p, "closures")?.unwrap_or_default();
+        let report = super::inspect_boundaries(&s.model, &[super::req(p, "set")?], &rules)?;
+        let rims = report.rims.iter().map(|r| json!({"rim":r.number,"vertices":r.points.len(),"kind":r.kind})).collect::<Vec<_>>();
         let faces = report
             .normals
             .iter()
             .map(|n| json!({"element":n.face.element,"face":n.face.face,"normal":n.direction,"sees_front":n.sees_front}))
             .collect::<Vec<_>>();
-        Ok(json!({"ok":report.issue.is_none(),"issue":report.issue,"count":faces.len(),"faces":faces}))
+        Ok(json!({"ok":report.issue.is_none(),"issue":report.issue,"rims":rims,"count":faces.len(),"faces":faces}))
     },
 };
 
 pub const ENC_FACTORS: CommandSpec = CommandSpec {
     id: "interaction.enclosure.factors",
     label: "Enclosure View Factors",
-    params: r#"{"name":"Cavity","step":"Heat"} — check geometry and return direct group view factors, rows emit and columns receive in groups order. raw_error is the maximum relative row defect after symmetrization and before balancing. It does not bound individual factor errors."#,
+    params: r#"{"name":"Cavity","step":"Heat"} — check geometry and return effective group view factors including mirror paths and black openings, rows emit and columns receive in groups order. raw_error is the maximum relative row defect after symmetrization and before balancing. It does not bound individual factor errors."#,
     form: Some(super::forms::ENC_FACTORS),
     kind: CommandKind::Session,
     requires: &[Requirement::RadiativeEnclosure],
@@ -446,6 +455,25 @@ pub const ENC_FACTORS: CommandSpec = CommandSpec {
         Ok(json!(factors))
     },
 };
+
+#[test]
+fn tube_recipe_mirrors_one_end_and_counts_the_other_as_external() {
+    let mut s = Session::default();
+    let script: Value = serde_json::from_str(include_str!("../../../../examples/thermal-enclosure/virole.json")).unwrap();
+    let replies = s.run_script(&script).unwrap();
+    let check = s.execute("interaction.enclosure.check", &json!({"set":"Interieur"})).unwrap();
+    assert_eq!(check["ok"], false);
+    assert_eq!(check["rims"].as_array().unwrap().len(), 2);
+    let b = &s.model.radiative_enclosures()["Cavite"];
+    assert_eq!(b.closures[1].temperature, Some(300.));
+    let factors = &replies[replies.len() - 2]["factors"];
+    // Half cylinder reflected across its lower end, H/R=2.
+    let f = (6. - 32_f64.sqrt()) / 2.;
+    assert!((factors[1][1].as_f64().unwrap() - f).abs() < 0.012);
+    let q = replies.last().unwrap()["heat_flows"]["enclosure_flows"][0]["power_out"].as_f64().unwrap();
+    let exact = std::f64::consts::PI * (1. - f) * fieldcraft_model::STEFAN_BOLTZMANN * (400_f64.powi(4) - 300_f64.powi(4));
+    assert!((q - exact).abs() < 0.03 * exact);
+}
 
 #[test]
 fn enclosure_recipe_matches_the_one_gray_wall_solution() {

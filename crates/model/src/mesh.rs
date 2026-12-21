@@ -365,6 +365,9 @@ impl Model {
         if let Some((e, _)) = self.elements.iter().find(|(_, e)| e.nodes.contains(&label)) {
             return Err(Error::Invalid(format!("node {label} is used by element {e}")));
         }
+        if self.radiative_enclosures.values().flat_map(|e| &e.closures).any(|c| c.nodes.contains(&label)) {
+            return Err(Error::Invalid(format!("node {label} is used by a radiative boundary")));
+        }
         self.nodes.remove(&label).ok_or_else(|| Error::NotFound(format!("node {label}")))?;
         self.classification.forget_node(label);
         Ok(())
@@ -404,6 +407,16 @@ impl Model {
                 return Err(Error::Invalid(format!("merging would collapse element {label}: node {n} would appear twice")));
             }
             renamed.push((label, nodes));
+        }
+        for cap in self.radiative_enclosures.values().flat_map(|e| &e.closures) {
+            if cap.nodes.iter().map(|&n| target(n)).collect::<std::collections::BTreeSet<_>>().len() != cap.nodes.len() {
+                return Err(Error::Invalid("merging would collapse a radiative boundary".into()));
+            }
+        }
+        for cap in self.radiative_enclosures.values_mut().flat_map(|e| &mut e.closures) {
+            for label in &mut cap.nodes {
+                *label = target(*label)
+            }
         }
         for (label, nodes) in renamed {
             // The node order is kept, so the element's face and edge tags still hold.
@@ -493,6 +506,11 @@ impl Model {
             }
             set.edges.sort_unstable();
             set.edges.dedup();
+        }
+        for cap in self.radiative_enclosures.values_mut().flat_map(|e| &mut e.closures) {
+            for label in &mut cap.nodes {
+                *label = node(*label)
+            }
         }
         self.relabel_step_nodes(&node);
         Ok(())
