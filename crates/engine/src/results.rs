@@ -1575,6 +1575,19 @@ pub fn heat_flows(h: &HeatResult, display: &DisplaySystem) -> Value {
     let loads: Vec<Value> = h.loads.iter().map(|l| json!({"name": l.name, "type": l.kind, "heat": power(l.heat)})).collect();
     let applied: f64 = h.loads.iter().map(|l| l.heat).sum();
     let mut flows = json!({"loads": loads, "reactions": power(h.reaction_total), "imbalance": power(applied + h.reaction_total)});
+    if !h.enclosure_flows.is_empty() {
+        flows["enclosure_flows"] = Value::Array(
+            h.enclosure_flows
+                .iter()
+                .map(|v| {
+                    json!({
+                        "enclosure":v.enclosure,"group":v.group,"power_out":power(v.power),
+                        "area":shown(Quantity::Area,v.area,display),"raw_error":v.raw_error
+                    })
+                })
+                .collect(),
+        );
+    }
     if !h.transfers.is_empty() {
         let coefficient = |h| shown(Quantity::HeatTransferCoefficient, h, display);
         flows["transfers"] = Value::Array(

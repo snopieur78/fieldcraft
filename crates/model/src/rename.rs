@@ -29,6 +29,7 @@ pub enum Kind {
     Contact,
     Tie,
     ThermalCoupling,
+    RadiativeEnclosure,
     ConductivityTable,
     Bond,
     PointMass,
@@ -54,6 +55,7 @@ impl Kind {
             Kind::Contact => "contact",
             Kind::Tie => "tie",
             Kind::ThermalCoupling => "thermal coupling",
+            Kind::RadiativeEnclosure => "radiative enclosure",
             Kind::ConductivityTable => "conductivity table",
             Kind::Bond => "bond",
             Kind::PointMass => "point mass",
@@ -117,6 +119,7 @@ impl Model {
             Kind::Coupling => rekey(&mut self.couplings, what, from, to)?,
             Kind::Contact => rekey(&mut self.contacts, what, from, to)?,
             Kind::ThermalCoupling => rekey(&mut self.thermal_couplings, what, from, to)?,
+            Kind::RadiativeEnclosure => rekey(&mut self.radiative_enclosures, what, from, to)?,
             Kind::ConductivityTable => rekey(&mut self.conductivity_tables, what, from, to)?,
             Kind::Tie => rekey(&mut self.ties, what, from, to)?,
             Kind::Bond => rekey(&mut self.bonds, what, from, to)?,
@@ -149,6 +152,7 @@ impl Model {
             Kind::Coupling => self.couplings.contains_key(name),
             Kind::Contact => self.contacts.contains_key(name),
             Kind::ThermalCoupling => self.thermal_couplings.contains_key(name),
+            Kind::RadiativeEnclosure => self.radiative_enclosures.contains_key(name),
             Kind::ConductivityTable => self.conductivity_tables.contains_key(name),
             Kind::Tie => self.ties.contains_key(name),
             Kind::Bond => self.bonds.contains_key(name),
@@ -318,6 +322,7 @@ impl Model {
             | Kind::Contact
             | Kind::Tie
             | Kind::ThermalCoupling
+            | Kind::RadiativeEnclosure
             | Kind::Bond
             | Kind::PointMass
             | Kind::Spring

@@ -340,6 +340,101 @@ pub const THERMAL_DELETE: CommandSpec = CommandSpec {
     run: |s, p| delete_gap(s, p, false),
 };
 
+fn enclosure(p: &Value) -> Result<fieldcraft_model::RadiativeEnclosure> {
+    Ok(fieldcraft_model::RadiativeEnclosure {
+        surfaces: super::req(p, "surfaces")?,
+        rays_per_face: opt(p, "rays_per_face")?.unwrap_or_else(fieldcraft_model::enclosure::default_rays),
+    })
+}
+
+const ENC_DOC: &str = r#"{"name":"Cavity","surfaces":[{"set":"Lid","emissivity":0.8},{"set":"Walls","emissivity":0.6}],"rays_per_face":4096} — closed, opaque diffuse gray enclosure in every thermal step. Select linear planar solid face groups with outward normals pointing into the cavity. Match shared edges exactly. Use a power of two from 256 to 65536."#;
+
+pub const ENC_CREATE: CommandSpec = CommandSpec {
+    id: "interaction.enclosure",
+    label: "Radiative Enclosure",
+    params: ENC_DOC,
+    form: Some(super::forms::ENC_CREATE),
+    kind: CommandKind::Model,
+    requires: &[Requirement::Set],
+    run: |s, p| {
+        let n = name(p)?;
+        s.model.add_radiative_enclosure(n, enclosure(p)?)?;
+        Ok(json!({"name":n}))
+    },
+};
+pub const ENC_EDIT: CommandSpec = CommandSpec {
+    id: "interaction.enclosure.edit",
+    label: "Edit Radiative Enclosure",
+    params: ENC_DOC,
+    form: Some(super::forms::ENC_EDIT),
+    kind: CommandKind::Model,
+    requires: &[Requirement::RadiativeEnclosure],
+    run: |s, p| {
+        let n = name(p)?;
+        s.model.replace_radiative_enclosure(n, enclosure(p)?)?;
+        Ok(json!({"name":n}))
+    },
+};
+pub const ENC_DELETE: CommandSpec = CommandSpec {
+    id: "interaction.enclosure.delete",
+    label: "Delete Radiative Enclosure",
+    params: r#"{"name":"Cavity"}"#,
+    form: Some(super::forms::ENC_DELETE),
+    kind: CommandKind::Model,
+    requires: &[Requirement::RadiativeEnclosure],
+    run: |s, p| {
+        let n = name(p)?;
+        s.model.remove_radiative_enclosure(n)?;
+        Ok(json!({"name":n}))
+    },
+};
+pub const ENC_FACTORS: CommandSpec = CommandSpec {
+    id: "interaction.enclosure.factors",
+    label: "Enclosure View Factors",
+    params: r#"{"name":"Cavity","step":"Heat"} — check geometry and return direct group view factors, rows emit and columns receive in groups order. raw_error is the maximum relative row defect after symmetrization and before balancing. It does not bound individual factor errors."#,
+    form: Some(super::forms::ENC_FACTORS),
+    kind: CommandKind::Session,
+    requires: &[Requirement::RadiativeEnclosure],
+    run: |s, p| {
+        let n = name(p)?;
+        let factors = fieldcraft_solver::heat::enclosure::view_factors(&s.model, n, opt(p, "step")?, &super::solve::limits(p)?)?;
+        Ok(json!(factors))
+    },
+};
+
+#[test]
+fn enclosure_recipe_matches_the_one_gray_wall_solution() {
+    let mut s = Session::default();
+    let script: Value = serde_json::from_str(include_str!("../../../../examples/thermal-enclosure/recipe.json")).unwrap();
+    let replies = s.run_script(&script).unwrap();
+    let factors = &replies[replies.len() - 2]["factors"];
+    assert!((factors[0][1].as_f64().unwrap() - 0.1998249).abs() < 0.01);
+    let flows = &replies.last().unwrap()["heat_flows"]["enclosure_flows"];
+    let walls = flows.as_array().unwrap();
+    assert_eq!(walls.len(), 6);
+    let power = |w: &Value| w["power_out"].as_f64().unwrap();
+    assert!((power(&walls[0]) - 793.85241866).abs() < 1e-7);
+    assert!(walls.iter().map(power).sum::<f64>().abs() < 1e-8);
+}
+
+#[test]
+fn enclosure_commands_track_edits_and_references() {
+    let mut s = Session::default();
+    s.model.set_node(1, [0.; 3]).unwrap();
+    s.model.add_set("Walls", Set { nodes: vec![1], ..Default::default() }).unwrap();
+    let mut p = json!({"name":"Box","surfaces":[{"set":"Walls","emissivity":0.7}]});
+    s.execute("interaction.enclosure", &p).unwrap();
+    assert_eq!(s.model.radiative_enclosures()["Box"].rays_per_face, 4096);
+    p["rays_per_face"] = json!(4097);
+    assert!(s.execute("interaction.enclosure.edit", &p).is_err());
+    p["rays_per_face"] = json!(8192);
+    s.execute("interaction.enclosure.edit", &p).unwrap();
+    assert_eq!(s.model.radiative_enclosures()["Box"].rays_per_face, 8192);
+    s.execute("model.rename", &json!({"kind":"radiative_enclosure","from":"Box","to":"Inside"})).unwrap();
+    s.execute("interaction.enclosure.delete", &json!({"name":"Inside"})).unwrap();
+    assert!(s.model.radiative_enclosures().is_empty());
+}
+
 pub const RADIATIVE: CommandSpec = CommandSpec {
     id: "interaction.thermal.radiative",
     label: "Radiative Thermal Coupling",

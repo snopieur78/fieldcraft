@@ -6,7 +6,7 @@ Every entry is a toolbar button. **Ready** entries run their command; **coming s
 shown greyed with the roadmap milestone that brings them (ROADMAP.md). Scripts, the command line,
 the control channel and AI agents over MCP (docs/mcp.md) run the same commands.
 
-134 ready, 49 coming soon.
+135 ready, 49 coming soon.
 
 ## Geometry
 
@@ -112,6 +112,7 @@ the control channel and AI agents over MCP (docs/mcp.md) run the same commands.
 | Constraints | Tie — Tie non-matching meshes together (dual mortar constraints) | ready | `interaction.tie`, `interaction.tie.edit`, `interaction.tie.delete` |
 | Constraints | Conductive Thermal Coupling — Conduct heat through a gap using direct conductance or a layer with constant or tabulated conductivity | ready | `interaction.thermal`, `interaction.thermal.edit`, `interaction.thermal.delete` |
 | Constraints | Radiative Thermal Coupling — Exchange radiation between two parallel diffuse gray surfaces, alone or alongside a conductive coupling | ready | `interaction.thermal.radiative`, `interaction.thermal.radiative.edit`, `interaction.thermal.radiative.delete` |
+| Constraints | Radiative Enclosure — Exchange radiation among solid face groups in a closed diffuse gray cavity | ready | `interaction.enclosure`, `interaction.enclosure.edit`, `interaction.enclosure.delete`, `interaction.enclosure.factors` |
 | Constraints | Conductivity Table — Tabulate thermal conductivity against temperature and reuse it across gaps | ready | `model.conductivity_table.create`, `model.conductivity_table.generate`, `model.conductivity_table.edit`, `model.conductivity_table.delete` |
 | Constraints | Coupling — Kinematic or distributing coupling of a set to a reference point | ready | `model.coupling.create`, `model.coupling.edit`, `model.coupling.delete` |
 | Constraints | Rigid Wall — A fixed rigid plane a set's nodes cannot pass, with friction, in an explicit dynamics step | ready | `interaction.rigid_wall`, `interaction.rigid_wall.edit`, `interaction.rigid_wall.delete` |
