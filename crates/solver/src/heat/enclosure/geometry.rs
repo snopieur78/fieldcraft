@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
 pub(super) struct Polygon {
     p: Vec<Vec3>,
-    n: Vec3,
-    u: Vec3,
+    pub n: Vec3,
+    pub u: Vec3,
     v: Vec3,
-    center: Vec3,
+    pub center: Vec3,
     fraction: f64,
     pub area: f64,
 }
@@ -87,9 +87,11 @@ impl Polygon {
 
 // Coincident coordinates are allowed across independent meshes, never a
 // tolerance-based weld that could hide a real opening.
+fn key(a: Vec3) -> [u64; 3] {
+    a.map(|x| if x == 0. { 0 } else { x.to_bits() })
+}
 pub(super) fn closed(p: &[Polygon]) -> Result<()> {
     let mut seams = BTreeMap::new();
-    let key = |a: Vec3| a.map(|x| if x == 0. { 0 } else { x.to_bits() });
     for (a, b) in p.iter().flat_map(|f| edges(&f.p)) {
         let (a, b) = (key(a), key(b));
         let entry = seams.entry((a.min(b), a.max(b))).or_insert((0usize, 0usize));
@@ -215,6 +217,20 @@ impl Tree {
         }
     }
 
+    // A perpendicular probe is cheap enough for the editor. It can land
+    // exactly on a silhouette. Check an interior Sobol ray in ambiguous
+    // cases before flagging a face. Full tracing still runs at solve time.
+    pub fn sees_front(&self, p: &[Polygon], src: usize, fallback: &Sample) -> bool {
+        let f = &p[src];
+        let normal = Ray { o: f.center, d: f.n, inv: f.n.map(|x| 1. / x) };
+        let front = |ray: &Ray| {
+            let mut hit = Hit { distance: f64::INFINITY, id: None };
+            self.trace(p, src, ray, &mut hit);
+            hit.id.is_some()
+        };
+        front(&normal) || front(&f.ray(fallback))
+    }
+
     pub fn row(&self, p: &[Polygon], src: usize, samples: &[Sample]) -> Result<Vec<(usize, usize)>> {
         let mut hits = Vec::with_capacity(samples.len());
         for s in samples {
@@ -227,4 +243,57 @@ impl Tree {
         hits.sort_unstable();
         Ok(hits.chunk_by(|a, b| a == b).map(|v| (v[0], v.len())).collect())
     }
+}
+
+// Boundary flood fill (BFS, Cormen et al., Introduction to Algorithms, ch. 22).
+// A face from which an outward ray reaches infinity is on the outside.
+// Propagate only through ordinary two-sided seams. At a four-way seam
+// independent solids can touch along an edge separating inside from outside.
+// Explicit selections stay intact. The retained faces still have to pass
+// the full closure, orientation and visibility checks before heat transfer.
+pub(super) fn exterior(p: &[Polygon], auto: &[bool]) -> Result<Vec<bool>> {
+    let mut seams = BTreeMap::new();
+    for (i, f) in p.iter().enumerate() {
+        for (u, v) in edges(&f.p) {
+            let (a, b) = (key(u), key(v));
+            seams.entry((a.min(b), a.max(b))).or_insert_with(Vec::new).push(i);
+        }
+    }
+    let mut next = vec![Vec::new(); p.len()];
+    for ids in seams.into_values() {
+        if let [a, b] = ids[..]
+            && auto[a]
+            && auto[b]
+        {
+            next[a].push(b);
+            next[b].push(a);
+        }
+    }
+    let mut outside = vec![false; p.len()];
+    let tree = Tree::new(p, &mut (0..p.len()).collect::<Vec<_>>());
+    let mut queue = Vec::new();
+    for (i, f) in p.iter().enumerate() {
+        if i.is_multiple_of(256) {
+            fieldcraft_model::progress::check()?
+        }
+        if !auto[i] || outside[i] {
+            continue;
+        }
+        let mut hit = Hit { distance: f64::INFINITY, id: None };
+        tree.trace(p, i, &Ray { o: f.center, d: f.n, inv: f.n.map(|x| 1. / x) }, &mut hit);
+        if hit.distance.is_finite() {
+            continue;
+        }
+        outside[i] = true;
+        queue.push(i);
+        while let Some(k) = queue.pop() {
+            for &j in &next[k] {
+                if !outside[j] {
+                    outside[j] = true;
+                    queue.push(j)
+                }
+            }
+        }
+    }
+    Ok(outside)
 }

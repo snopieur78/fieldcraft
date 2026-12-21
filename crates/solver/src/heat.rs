@@ -782,6 +782,10 @@ impl Solution {
 /// elements (linear or quadratic: tri3, quad4, tri6, quad8).
 fn tie_faces(model: &Model, resolved: &Resolved, mesh: &HeatMesh, owner: &str, set: &str) -> Result<Vec<TieFace>> {
     let list = resolved.sets.get(set).map(|s| s.faces.as_slice()).unwrap_or_default();
+    solid_faces(model, mesh, owner, list)
+}
+
+fn solid_faces(model: &Model, mesh: &HeatMesh, owner: &str, list: &[fieldcraft_model::ElementFace]) -> Result<Vec<TieFace>> {
     list.iter()
         .map(|fc| {
             let at = |what: String| Error::Invalid(format!("{owner}: element {} face {}: {what}", fc.element, fc.face));

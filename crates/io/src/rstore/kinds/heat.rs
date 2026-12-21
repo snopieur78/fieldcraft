@@ -153,7 +153,14 @@ pub fn check(h: &HeatResult) -> Result<()> {
     {
         return Err(Error::Invalid("invalid last heat increment".into()));
     }
-    if h.enclosure_flows.iter().any(|t| !(t.area > 0. && t.area.is_finite() && t.power.is_finite() && t.raw_error.is_finite() && t.raw_error >= 0.)) {
+    if h.enclosure_flows.iter().any(|t| {
+        !(t.area > 0.
+            && t.area.is_finite()
+            && t.power.is_finite()
+            && t.raw_error.is_finite()
+            && t.raw_error >= 0.
+            && t.internal_transfer.is_none_or(|q| q.is_finite() && q >= 0.))
+    }) {
         return Err(Error::Invalid("invalid enclosure result".into()));
     }
     if h.transfers.iter().any(|t| !(t.area > 0.0 && t.area.is_finite() && t.power.is_finite()) || t.components.is_some_and(|c| !c.is_finite())) {

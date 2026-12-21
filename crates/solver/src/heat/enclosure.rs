@@ -4,7 +4,8 @@
 //! Geometry is traced once per step. The sparse exchange graph stays
 //! separate from the structural pattern of the thermal Cholesky factor.
 mod geometry;
-use super::{HeatMesh, RADIATION_TOLERANCE, face_weights, interface::Assembly, tie_faces};
+mod groups;
+use super::{HeatMesh, RADIATION_TOLERANCE, face_weights, interface::Assembly, solid_faces};
 use crate::{Error, Limits, Result, sparse::add_block};
 use fieldcraft_fem::{
     DofSet,
@@ -12,6 +13,7 @@ use fieldcraft_fem::{
 };
 use fieldcraft_model::{Load, Model, Resolved, STEFAN_BOLTZMANN, Step, progress};
 use geometry::{Polygon, Tree, closed, samples};
+pub use groups::{FaceNormal, Inspection, group_faces, inspect};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
@@ -43,6 +45,10 @@ pub struct WallFlow {
     pub group: String,
     pub area: f64,
     pub power: f64,
+    /// For a single group, sum of net losses on the faces losing heat (W).
+    /// The group's signed total is zero even when it transfers considerable heat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub internal_transfer: Option<f64>,
     /// Largest relative area defect after reciprocity, before balancing.
     pub raw_error: f64,
 }
@@ -140,22 +146,35 @@ pub(super) fn build(model: &Model, resolved: &Resolved, mesh: &HeatMesh, step: &
         }
     }
     let mut out = Vec::new();
+    let mut skin = None;
     for (name, c) in model.radiative_enclosures() {
         let owner = format!("radiative enclosure `{name}`");
         let mut patches = vec![];
         let mut polygons = vec![];
         let mut origin = None;
-        for (group, s) in c.surfaces.iter().enumerate() {
-            let n = faces(&s.set).count();
+        let regions = c
+            .surfaces
+            .iter()
+            .map(|s| {
+                resolved
+                    .sets
+                    .get(&s.set)
+                    .map(|set| (s.set.as_str(), set))
+                    .ok_or_else(|| Error::Invalid(format!("{owner}: missing group `{}`", s.set)))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let lists = groups::resolve(model, &regions, &mut skin)?;
+        for (group, (s, list)) in c.surfaces.iter().zip(lists).enumerate() {
+            let n = list.len();
             if n == 0 {
-                return Err(Error::Invalid(format!("{owner}: select solid faces in `{}`", s.set)));
+                return Err(Error::Invalid(format!("{owner}: no cavity faces in `{}`", s.set)));
             }
             budget.rays = budget
                 .rays
                 .checked_sub(n.saturating_mul(c.rays_per_face))
                 .ok_or_else(|| Error::Limit(format!("{owner}: ray budget exceeded. Reduce rays per face or face count")))?;
-            let tied = tie_faces(model, resolved, mesh, &owner, &s.set)?;
-            for (f, face) in faces(&s.set).zip(tied) {
+            let tied = solid_faces(model, mesh, &owner, &list)?;
+            for (f, face) in list.into_iter().zip(tied) {
                 if !used.insert(f) {
                     return Err(Error::Invalid(format!(
                         "{owner}: element {} face {} already used by another surface, radiation load, tie or coupling",
@@ -290,11 +309,21 @@ impl BoxExchange {
         let mut walls: Vec<_> = self
             .groups
             .iter()
-            .map(|group| WallFlow { group: group.clone(), enclosure: self.name.clone(), area: 0., power: 0., raw_error: self.raw_error })
+            .map(|group| WallFlow {
+                group: group.clone(),
+                enclosure: self.name.clone(),
+                area: 0.,
+                power: 0.,
+                internal_transfer: None,
+                raw_error: self.raw_error,
+            })
             .collect();
         for (q, p) in power.iter().zip(&self.patches) {
             walls[p.group].area += p.area;
             walls[p.group].power += q;
+        }
+        if let [wall] = walls.as_mut_slice() {
+            wall.internal_transfer = Some(power.iter().copied().filter(|q| *q > 0.).sum());
         }
         Ok(walls)
     }

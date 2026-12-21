@@ -167,3 +167,125 @@ fn subdivided_wall_factor_and_heat_are_mesh_independent() {
     let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
     assert!((r.enclosure_flows[0].power - 793.85241866).abs() < 1e-7);
 }
+
+fn whole(g: &mut Grid, set: &str) {
+    g.model
+        .replace_radiative_enclosure(
+            "box",
+            RadiativeEnclosure { surfaces: vec![EnclosureSurface { set: set.into(), emissivity: 1. }], rays_per_face: 4096 },
+        )
+        .unwrap();
+}
+
+#[test]
+fn one_solid_group_matches_explicit_cavity_faces() {
+    let mut g = divided_cube(None, 1., 2);
+    for i in 0..6 {
+        prescribe(&mut g, i, if i == 0 { 400. } else { 300. });
+    }
+    let reference = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    let mut faces = Vec::new();
+    for i in 0..6 {
+        faces.extend_from_slice(&g.model.set(&format!("wall{i}")).unwrap().faces)
+    }
+    faces.sort();
+    let picked = fieldcraft_solver::heat::enclosure::group_faces(&g.model, &["all".into()]).unwrap();
+    assert_eq!(picked, [faces.clone()]);
+    g.model.add_set("skin", Set { faces, ..Default::default() }).unwrap();
+    for name in ["all", "skin"] {
+        let check = fieldcraft_solver::heat::enclosure::inspect(&g.model, &[name.into()]).unwrap();
+        assert_eq!(check.issue, None);
+        assert_eq!(check.normals.len(), 24);
+        for f in check.normals {
+            let inward = f.direction.iter().zip(f.center).map(|(n, x)| n * (0.5 - x)).sum::<f64>();
+            assert!(f.sees_front && (inward - 0.5).abs() < 1e-12);
+        }
+        whole(&mut g, name);
+        let result = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        assert_eq!(result.frames, reference.frames);
+        let w = &result.enclosure_flows[0];
+        assert!((w.area - 6.).abs() < 1e-12 && w.power.abs() < 1e-8);
+        let want = STEFAN_BOLTZMANN * (400_f64.powi(4) - 300_f64.powi(4));
+        assert!((w.internal_transfer.unwrap() - want).abs() < 1e-8);
+        let view = fieldcraft_solver::heat::enclosure::view_factors(&g.model, "box", None, &Limits::default()).unwrap();
+        assert_eq!(view.faces, 24);
+        assert!((view.factors[0][0] - 1.).abs() < 1.1e-12);
+    }
+}
+
+#[test]
+fn finned_sink_inside_cube_keeps_exposed_faces_and_never_cell_interfaces() {
+    // Three cells in the base, one raised fin at each end. Four shared
+    // faces remove eight sides, leaving 5*6-8=22 radiating faces.
+    let mut g = cube(None, 1.);
+    let sink = grid([3, 1, 2], ElementKind::Hex8, |[x, y, z]| [0.125 + 0.75 * x, 0.25 + 0.5 * y, 0.25 + 0.5 * z]);
+    let mut fins = vec![];
+    for (&id, el) in sink.model.elements() {
+        let x = el.nodes.iter().map(|n| sink.param[n][0]).sum::<f64>() / 8.;
+        let z = el.nodes.iter().map(|n| sink.param[n][2]).sum::<f64>() / 8.;
+        if z > 0.5 && (0.3..0.7).contains(&x) {
+            continue;
+        }
+        for &l in &el.nodes {
+            g.model.set_node(l + 1000, sink.model.node(l).unwrap().xyz).unwrap();
+        }
+        g.model.set_element(id + 1000, el.kind, el.nodes.iter().map(|l| l + 1000).collect()).unwrap();
+        fins.push(id + 1000);
+    }
+    assert_eq!(fins.len(), 5);
+    let elements = g.model.elements().keys().copied().collect();
+    g.model.replace_set("all", Set { elements, ..Default::default() }).unwrap();
+    g.model.add_set("fins", Set { elements: fins, ..Default::default() }).unwrap();
+    let mut c = g.model.radiative_enclosures()["box"].clone();
+    c.surfaces.push(EnclosureSurface { set: "fins".into(), emissivity: 0.6 });
+    g.model.replace_radiative_enclosure("box", c).unwrap();
+    for i in 0..6 {
+        prescribe(&mut g, i, 300.);
+    }
+    let view = fieldcraft_solver::heat::enclosure::view_factors(&g.model, "box", None, &Limits::default()).unwrap();
+    let groups: Vec<_> = g.model.radiative_enclosures()["box"].surfaces.iter().map(|s| s.set.clone()).collect();
+    let check = fieldcraft_solver::heat::enclosure::inspect(&g.model, &groups).unwrap();
+    assert_eq!(check.issue, None);
+    assert_eq!(check.normals.len(), 28);
+    let faces = check.normals.iter().map(|f| f.face).collect();
+    g.model.add_set("cavity", Set { faces, ..Default::default() }).unwrap();
+    assert_eq!(fieldcraft_solver::heat::enclosure::inspect(&g.model, &["cavity".into()]).unwrap().issue, None);
+    assert_eq!(view.faces, 28);
+    assert!(view.factors[6][6] > 0.);
+    assert!((view.factors[6].iter().sum::<f64>() - 1.).abs() < 1.1e-12);
+    whole(&mut g, "all");
+    let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    assert!(r.frames[0].iter().all(|t| (*t - 300.).abs() < 1e-8));
+    assert!(r.enclosure_flows[0].internal_transfer.unwrap() < 1e-8);
+    let view = fieldcraft_solver::heat::enclosure::view_factors(&g.model, "box", None, &Limits::default()).unwrap();
+    assert_eq!(view.faces, 28);
+}
+
+#[test]
+fn open_element_group_cannot_be_a_closed_enclosure() {
+    let mut g = cube(None, 1.);
+    g.model.add_set("open", Set { elements: g.model.elements().keys().take(5).copied().collect(), ..Default::default() }).unwrap();
+    whole(&mut g, "open");
+    prescribe(&mut g, 0, 350.);
+    assert!(solve_heat(&g.model, None, &Limits::default()).is_err());
+}
+
+#[test]
+fn normals_detect_open_skin_and_closed_outward_skin_before_solving() {
+    use fieldcraft_solver::heat::enclosure::inspect;
+    let mut g = cube(None, 1.);
+    let open = inspect(&g.model, &["wall0".into()]).unwrap();
+    assert!(open.issue.is_some());
+    assert_eq!(open.normals.len(), 1);
+    let id = open.normals[0].face.element;
+    g.model.add_set("mixed", Set { elements: vec![id], faces: vec![open.normals[0].face], ..Default::default() }).unwrap();
+    let mixed = inspect(&g.model, &["mixed".into()]).unwrap();
+    assert_eq!(mixed.normals.len(), 1);
+    assert_eq!(mixed.normals[0].face, open.normals[0].face);
+    let faces = g.model.exterior_faces().into_iter().filter(|f| f.element == id).collect();
+    g.model.add_set("outward", Set { faces, ..Default::default() }).unwrap();
+    let wrong = inspect(&g.model, &["outward".into()]).unwrap();
+    assert_eq!(wrong.normals.len(), 6);
+    assert!(wrong.normals.iter().all(|n| !n.sees_front));
+    assert!(wrong.issue.unwrap().contains("outside"));
+}

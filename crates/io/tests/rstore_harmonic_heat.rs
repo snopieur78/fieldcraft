@@ -84,6 +84,7 @@ fn heat() -> HeatResult {
             group: "wall".into(),
             area: 1.,
             power: -20.,
+            internal_transfer: Some(20.),
             raw_error: 0.01,
         }],
         transfers: vec![fieldcraft_solver::heat::InterfaceFlow {
