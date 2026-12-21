@@ -52,7 +52,7 @@ fn divided_cube(transient: Option<Transient>, eps: f64, n: usize) -> Grid {
         g.model.add_set(&name, Set { faces, ..Default::default() }).unwrap();
         surfaces.push(EnclosureSurface { set: name, emissivity: if i == 0 { eps } else { 1. } });
     }
-    g.model.add_radiative_enclosure("box", RadiativeEnclosure { surfaces, rays_per_face: 4096 }).unwrap();
+    g.model.add_radiative_enclosure("box", RadiativeEnclosure { closures: vec![], surfaces, rays_per_face: 4096 }).unwrap();
     g
 }
 fn prescribe(g: &mut Grid, i: usize, temp: f64) {
@@ -172,7 +172,7 @@ fn whole(g: &mut Grid, set: &str) {
     g.model
         .replace_radiative_enclosure(
             "box",
-            RadiativeEnclosure { surfaces: vec![EnclosureSurface { set: set.into(), emissivity: 1. }], rays_per_face: 4096 },
+            RadiativeEnclosure { closures: vec![], surfaces: vec![EnclosureSurface { set: set.into(), emissivity: 1. }], rays_per_face: 4096 },
         )
         .unwrap();
 }
@@ -288,4 +288,199 @@ fn normals_detect_open_skin_and_closed_outward_skin_before_solving() {
     assert_eq!(wrong.normals.len(), 6);
     assert!(wrong.normals.iter().all(|n| !n.sees_front));
     assert!(wrong.issue.unwrap().contains("outside"));
+}
+
+fn mirror() -> enclosure::Closure {
+    enclosure::Closure {
+        kind: enclosure::BoundaryKind::Specular,
+        rim: None,
+        face_group: None,
+        plane: false,
+        nodes: vec![],
+        temperature: None,
+        history: vec![],
+    }
+}
+fn ambient(t: f64) -> enclosure::Closure {
+    enclosure::Closure { kind: enclosure::BoundaryKind::Opening, temperature: Some(t), ..mirror() }
+}
+fn replace_caps(g: &mut Grid, count: usize, closures: Vec<enclosure::Closure>) {
+    let mut c = g.model.radiative_enclosures()["box"].clone();
+    c.surfaces.truncate(count);
+    c.closures = closures;
+    g.model.replace_radiative_enclosure("box", c).unwrap();
+}
+
+#[test]
+fn mirrored_cube_and_black_aperture_have_different_energy_balances() {
+    let mut g = cube(None, 1.);
+    for i in 0..6 {
+        prescribe(&mut g, i, 400.)
+    }
+    replace_caps(&mut g, 5, vec![enclosure::Closure { face_group: Some("wall5".into()), ..mirror() }]);
+    assert!(g.model.remove_set("wall5").is_err());
+    let by_group = fieldcraft_solver::heat::enclosure::view_factors(&g.model, "box", None, &Limits::default()).unwrap();
+    replace_caps(&mut g, 5, vec![mirror()]);
+    let insulated = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    assert_eq!(insulated.applied_total, 0.);
+    assert!(insulated.enclosure_flows.iter().all(|w| w.power.abs() < 1e-8));
+    let v = fieldcraft_solver::heat::enclosure::view_factors(&g.model, "box", None, &Limits::default()).unwrap();
+    assert_eq!(v.groups.len(), 5);
+    assert!((v.factors[4][4] - by_group.factors[4][4]).abs() < 0.01);
+    assert!(v.factors[4][4] > 0., "reflections can return to the emitter");
+    for t in [300., 400., 500.] {
+        replace_caps(&mut g, 5, vec![ambient(t)]);
+        let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        let q = STEFAN_BOLTZMANN * (400_f64.powi(4) - t.powi(4));
+        assert!((r.reaction_total - q).abs() < 1e-7);
+        assert!((r.applied_total + q).abs() < 1e-7);
+        assert_eq!(r.enclosure_flows.len(), 5);
+        assert!((r.enclosure_flows.iter().map(|w| w.power).sum::<f64>() - q).abs() < 1e-7);
+    }
+}
+
+#[test]
+fn four_specular_sides_recover_infinite_parallel_gray_plates() {
+    let mut g = cube(None, 0.65);
+    let mut c = g.model.radiative_enclosures()["box"].clone();
+    c.surfaces.truncate(2);
+    c.surfaces[1].emissivity = 0.4;
+    for i in 2..6 {
+        let face = g.model.set(&format!("wall{i}")).unwrap().faces[0];
+        let nodes = g.model.face_nodes(face).unwrap().to_vec();
+        c.closures.push(enclosure::Closure { nodes, ..mirror() });
+    }
+    g.model.replace_radiative_enclosure("box", c).unwrap();
+    for i in 0..6 {
+        prescribe(&mut g, i, if i == 0 { 400. } else { 300. })
+    }
+    let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    let q = STEFAN_BOLTZMANN * (400_f64.powi(4) - 300_f64.powi(4)) / (1. / 0.65 + 1. / 0.4 - 1.);
+    assert!((r.enclosure_flows[0].power - q).abs() < 1e-7);
+    assert!((r.enclosure_flows[1].power + q).abs() < 1e-7);
+}
+
+fn tube(n: usize, height: f64, transient: Option<Transient>) -> Grid {
+    sector(n, height, transient, false)
+}
+fn sector(n: usize, height: f64, transient: Option<Transient>, half: bool) -> Grid {
+    let mut g = grid([1, n, 1], ElementKind::Hex8, |[x, y, z]| {
+        let y = if half { 0.5 * y } else { y };
+        let angle = if y == 1. { 0. } else { y * std::f64::consts::TAU };
+        let r = 1. + x * 0.1;
+        [r * libm::cos(angle), r * libm::sin(angle), z * height]
+    });
+    g.define(iso(1., 0.3), Some(1000.), full(), Procedure::HeatTransfer { transient });
+    g.model
+        .replace_material(
+            "Mat",
+            Material {
+                density: Some(1000.),
+                thermal: Some(Thermal { conductivity: Some(Directional::Isotropic(100.)), specific_heat: Some(10.), ..Default::default() }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    g.face_set("inside", |p| p[0] == 0.);
+    g.model
+        .add_radiative_enclosure(
+            "box",
+            RadiativeEnclosure {
+                closures: vec![ambient(300.)],
+                rays_per_face: 2048,
+                surfaces: vec![EnclosureSurface { set: "inside".into(), emissivity: 1. }],
+            },
+        )
+        .unwrap();
+    g
+}
+
+#[test]
+fn open_cylinder_matches_coaxial_disk_factors_and_aperture_power() {
+    // Howell, A Catalog of Radiation Heat Transfer Configuration Factors,
+    // C-40, equal coaxial disks, X=2+(H/R)^2, F=(X-sqrt(X²-4))/2.
+    for (n, h) in [(24, 0.5), (48, 1.), (32, 2.)] {
+        let mut g = tube(n, h, None);
+        g.bc("hot", BoundaryCondition::Temperature { target: Target::Set("inside".into()), value: 400. });
+        let check = fieldcraft_solver::heat::enclosure::inspect(&g.model, &["inside".into()]).unwrap();
+        assert_eq!(check.rims.len(), 2);
+        let v = fieldcraft_solver::heat::enclosure::view_factors(&g.model, "box", None, &Limits::default()).unwrap();
+        assert_eq!(v.groups, ["inside", "Opening 1", "Opening 2"]);
+        let x = 2. + h * h;
+        let f = (x - (x * x - 4.).sqrt()) / 2.;
+        assert!((v.factors[1][2] - f).abs() < 0.012, "{n} {h} {} vs {f}", v.factors[1][2]);
+        for row in &v.factors {
+            assert!((row.iter().sum::<f64>() - 1.).abs() < 1.1e-12)
+        }
+        let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        let area = (n as f64) * 0.5 * libm::sin(std::f64::consts::TAU / (n as f64));
+        let want = 2. * area * (1. - f) * STEFAN_BOLTZMANN * (400_f64.powi(4) - 300_f64.powi(4));
+        assert!((r.reaction_total - want).abs() < 0.035 * want);
+        assert!((r.reaction_total + r.applied_total).abs() < 1e-6);
+        println!("tube n={n} H/R={h} F={} reference={f} watts={} reference={want}", v.factors[1][2], r.reaction_total);
+    }
+}
+
+#[test]
+fn tube_end_mirror_and_time_dependent_ambient_conserve_transient_energy() {
+    for theta in [0.5, 1.] {
+        let mut g = tube(12, 1., Some(Transient { initial_temperature: 300., end_time: 2., increment: 1., theta }));
+        let history = vec![enclosure::AmbientPoint { time: 0., temperature: 300. }, enclosure::AmbientPoint { time: 2., temperature: 500. }];
+        replace_caps(
+            &mut g,
+            1,
+            vec![enclosure::Closure { rim: Some(1), ..mirror() }, enclosure::Closure { rim: Some(2), temperature: None, history, ..ambient(300.) }],
+        );
+        let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        let b = r.last_increment.unwrap();
+        assert!(b.stored > 0. && (b.stored - b.supplied).abs() < 1e-5, "{b:?}");
+        assert!(r.frames.last().unwrap().iter().all(|t| *t > 300.));
+    }
+}
+
+#[test]
+fn openings_alone_anchor_unconstrained_tube() {
+    let g = tube(12, 1., None);
+    let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+    assert!(r.frames[0].iter().all(|t| (*t - 300.).abs() < 1e-6));
+}
+
+#[test]
+fn mirrored_half_tube_matches_full_tube() {
+    let heat = |mut g: Grid| {
+        g.bc("hot", BoundaryCondition::Temperature { target: Target::Set("inside".into()), value: 400. });
+        solve_heat(&g.model, None, &Limits::default()).unwrap().reaction_total
+    };
+    let full = heat(tube(32, 1., None));
+    let mut g = sector(16, 1., None, true);
+    let end = |z| {
+        let nodes = g.nodes_where(|p| p[0] == 0. && p[2] == z && [0., 0.5, 1.].contains(&p[1]));
+        assert_eq!(nodes.len(), 3);
+        enclosure::Closure { nodes, plane: true, ..ambient(300.) }
+    };
+    let rules = vec![end(0.), end(1.), mirror()];
+    let report = fieldcraft_solver::heat::enclosure::inspect_with(&g.model, &["inside".into()], &rules).unwrap();
+    assert_eq!(report.issue, None);
+    assert_eq!(report.rims.len(), 3);
+    replace_caps(&mut g, 1, rules);
+    let half = heat(g);
+    println!("full={full} twice half={}", 2. * half);
+    assert!((full - 2. * half).abs() < 0.015 * full);
+}
+
+#[test]
+fn unused_and_wrong_rims_and_steady_history_fail() {
+    for rule in [
+        enclosure::Closure { rim: Some(3), ..mirror() },
+        enclosure::Closure { nodes: vec![1, 2, 99999], ..mirror() },
+        enclosure::Closure {
+            kind: enclosure::BoundaryKind::Opening,
+            history: vec![enclosure::AmbientPoint { time: 0., temperature: 300. }, enclosure::AmbientPoint { time: 2., temperature: 310. }],
+            ..mirror()
+        },
+    ] {
+        let mut g = tube(8, 1., None);
+        replace_caps(&mut g, 1, vec![rule]);
+        assert!(solve_heat(&g.model, None, &Limits::default()).is_err());
+    }
 }

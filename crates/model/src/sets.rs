@@ -160,7 +160,7 @@ impl Model {
         users.extend(
             self.radiative_enclosures
                 .iter()
-                .filter(|(_, c)| c.surfaces.iter().any(|s| s.set == set))
+                .filter(|(_, c)| c.surfaces.iter().any(|s| s.set == set) || c.closures.iter().any(|s| s.face_group.as_deref() == Some(set)))
                 .map(|(n, _)| format!("radiative enclosure `{n}`")),
         );
         users.extend(self.bond_users(set));

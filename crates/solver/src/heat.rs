@@ -670,6 +670,11 @@ fn load_flows(model: &Model, resolved: &Resolved, mesh: &HeatMesh, step: &Step, 
         }
         out.push(LoadFlow { name: name.clone(), kind: load.kind().to_string(), heat });
     }
+    for enc in &mesh.enclosures {
+        if let Some(flow) = enc.opening_flow(t, time)? {
+            out.push(flow)
+        }
+    }
     Ok(out)
 }
 
@@ -866,6 +871,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
     let HeatSystem { k, c, f, exchange: boundary, sun, scaled: supplied } = assemble(model, resolved, &mesh, &graph, step, transient.is_some())?;
     if (transient.is_none() || c.is_none())
         && !mesh.enclosures.is_empty()
+        && !mesh.enclosures.iter().any(|e| e.reservoir().is_some())
         && !prescribed_any
         && boundary.is_empty()
         && !step.loads.iter().any(|name| matches!(model.load(name), Some(Load::Convection { .. })))
@@ -891,7 +897,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
             let mut t = vec![tr.initial_temperature; n];
             let mut nonlinear_loss = exchange(&p.boundary, &p.mesh.layout, &t, 0., None)?.0;
             for enc in &p.mesh.enclosures {
-                enc.exchange(&t, interface::Assembly { loss: &mut nonlinear_loss, tangent: None })?;
+                enc.exchange(&t, 0., interface::Assembly { loss: &mut nonlinear_loss, tangent: None })?;
             }
             for gap in p.mesh.interfaces.iter().filter(|g| g.nonlinear()) {
                 gap.exchange(&t, Some(interface::Assembly { loss: &mut nonlinear_loss, tangent: None }))?;
@@ -1012,6 +1018,7 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
                         Some(Load::Convection { sink, .. }) => Some(*sink),
                         _ => None,
                     })
+                    .chain(p.mesh.enclosures.iter().filter_map(enclosure::BoxExchange::reservoir))
                     .fold(held, f64::max);
                 let supplied = p.f.iter().sum::<f64>().max(0.);
                 let guess = steady_start(&p.boundary, &p.f, sink).max(libm::pow(supplied / gap_es, 0.25));
@@ -1162,7 +1169,7 @@ impl Problem<'_> {
             let mut jt;
             (lost, jt) = exchange(&self.boundary, &self.mesh.layout, &t, self.time, Some((&mut m, s)))?;
             for enc in &self.mesh.enclosures {
-                enc.exchange(&t, interface::Assembly { loss: &mut lost, tangent: Some((&mut m, &self.mesh.layout, s, &mut jt)) })?;
+                enc.exchange(&t, self.time, interface::Assembly { loss: &mut lost, tangent: Some((&mut m, &self.mesh.layout, s, &mut jt)) })?;
             }
             for gap in self.mesh.interfaces.iter().filter(|g| g.nonlinear()) {
                 gap.exchange(&t, Some(interface::Assembly { loss: &mut lost, tangent: Some((&mut m, &self.mesh.layout, s, &mut jt)) }))?;
@@ -1274,7 +1281,7 @@ pub fn solve_heat(model: &Model, step: Option<&str>, limits: &Limits) -> Result<
     let (flux, elements) = fluxes(&s.mesh, t)?;
     let mut enclosure_flows = vec![];
     for enc in &s.mesh.enclosures {
-        enclosure_flows.extend(enc.flows(t)?);
+        enclosure_flows.extend(enc.flows(t, s.times.last().copied().unwrap_or_default())?);
     }
     let transfers = s.mesh.interfaces.iter().map(|i| i.flow(t)).collect::<Result<_>>()?;
     // Measured against the gross heat flows, which cancel in the net sums.

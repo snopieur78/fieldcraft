@@ -349,6 +349,7 @@ fn enclosure(p: &Value) -> Result<fieldcraft_model::RadiativeEnclosure> {
         _ => return Err(EngineError::Params("Choose a single set with emissivity or a list of groups in surfaces.".into())),
     };
     Ok(fieldcraft_model::RadiativeEnclosure {
+        closures: opt(p, "closures")?.unwrap_or_default(),
         surfaces,
         rays_per_face: opt(p, "rays_per_face")?.unwrap_or_else(fieldcraft_model::enclosure::default_rays),
     })

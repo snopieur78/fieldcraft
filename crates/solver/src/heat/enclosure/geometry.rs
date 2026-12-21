@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub(super) struct Polygon {
-    p: Vec<Vec3>,
+    pub p: Vec<Vec3>,
+    pub mirror: bool,
     pub n: Vec3,
     pub u: Vec3,
     v: Vec3,
@@ -18,7 +19,7 @@ pub(super) struct Polygon {
     pub area: f64,
 }
 
-fn edges(p: &[Vec3]) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
+pub(super) fn edges(p: &[Vec3]) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
     p.iter().copied().zip(p.iter().copied().cycle().skip(1))
 }
 
@@ -58,7 +59,7 @@ impl Polygon {
         if !(total.is_finite() && total > 0.) {
             return Err(invalid());
         }
-        Ok(Self { p, n, u, v, center, fraction: tri / total, area: total * 0.5 })
+        Ok(Self { p, n, u, v, center, mirror: false, fraction: tri / total, area: total * 0.5 })
     }
 
     fn ray(&self, s: &Sample) -> Ray {
@@ -87,7 +88,7 @@ impl Polygon {
 
 // Coincident coordinates are allowed across independent meshes, never a
 // tolerance-based weld that could hide a real opening.
-fn key(a: Vec3) -> [u64; 3] {
+pub(super) fn key(a: Vec3) -> [u64; 3] {
     a.map(|x| if x == 0. { 0 } else { x.to_bits() })
 }
 pub(super) fn closed(p: &[Polygon]) -> Result<()> {
@@ -231,18 +232,48 @@ impl Tree {
         front(&normal) || front(&f.ray(fallback))
     }
 
-    pub fn row(&self, p: &[Polygon], src: usize, samples: &[Sample]) -> Result<Vec<(usize, usize)>> {
+    // Ideal specular reflection (Pharr, Jakob & Humphreys, PBRT 4e,
+    // §9.3). Skip only the last surface. A ray can return to its own
+    // emitter after a bounce. No artificial offset across a thin gap.
+    pub fn row(&self, p: &[Polygon], src: usize, samples: &[Sample]) -> Result<Row> {
         let mut hits = Vec::with_capacity(samples.len());
+        let mut bounces = 0usize;
         for s in samples {
-            let mut hit = Hit { distance: f64::INFINITY, id: None };
-            self.trace(p, src, &p[src].ray(s), &mut hit);
-            hits.push(hit.id.ok_or_else(|| {
-                Error::Invalid(format!("ray from patch {} escaped or struck a back face. Check enclosure orientation and closure", src + 1))
-            })?);
+            let mut ray = p[src].ray(s);
+            let mut last = src;
+            let mut depth = 0;
+            loop {
+                let mut hit = Hit { distance: f64::INFINITY, id: None };
+                self.trace(p, last, &ray, &mut hit);
+                let id = hit.id.ok_or_else(|| {
+                    Error::Invalid(format!("ray from patch {} escaped or struck a back face. Check enclosure orientation and closure", src + 1))
+                })?;
+                if !p[id].mirror {
+                    hits.push(id);
+                    break;
+                }
+                depth += 1;
+                bounces += 1;
+                if depth > 4096 || bounces > 1 << 20 {
+                    return Err(Error::Limit(format!("specular ray budget exhausted at patch {}. Check trapped rays or narrow gaps", src + 1)));
+                }
+                if bounces.is_multiple_of(256) {
+                    fieldcraft_model::progress::check()?
+                }
+                let n = p[id].n;
+                let o = add(ray.o, scale(ray.d, hit.distance));
+                let d = sub(ray.d, scale(n, 2. * dot(ray.d, n)));
+                ray = Ray { o, d, inv: d.map(|x| 1. / x) };
+                last = id;
+            }
         }
         hits.sort_unstable();
-        Ok(hits.chunk_by(|a, b| a == b).map(|v| (v[0], v.len())).collect())
+        Ok(Row { hits: hits.chunk_by(|a, b| a == b).map(|v| (v[0], v.len())).collect(), bounces })
     }
+}
+pub(super) struct Row {
+    pub hits: Vec<(usize, usize)>,
+    pub bounces: usize,
 }
 
 // Boundary flood fill (BFS, Cormen et al., Introduction to Algorithms, ch. 22).
