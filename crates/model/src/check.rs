@@ -590,9 +590,13 @@ impl Model {
 
         for (name, c) in &self.radiative_enclosures {
             for s in &c.surfaces {
-                let faces = &set_of(&s.set).faces;
-                if faces.is_empty() || faces.iter().any(|f| self.elements.get(&f.element).is_none_or(|e| e.kind.dimension() != 3)) {
-                    d.error(format!("radiative enclosure `{name}`"), format!("set `{}` must contain solid element faces", s.set));
+                let group = set_of(&s.set);
+                let solid = |id: &u32| self.elements.get(id).is_some_and(|e| e.kind.dimension() == 3);
+                if (group.faces.is_empty() && group.elements.is_empty())
+                    || !group.faces.iter().all(|f| solid(&f.element))
+                    || !group.elements.iter().all(solid)
+                {
+                    d.error(format!("radiative enclosure `{name}`"), format!("set `{}` must contain solid elements or their faces", s.set));
                 }
             }
         }
