@@ -13,6 +13,14 @@ fn conductive(id: &str) -> bool {
     matches!(id, "interaction.thermal" | "interaction.thermal.edit")
 }
 
+pub fn enclosure(id: &str) -> bool {
+    matches!(id, "interaction.enclosure" | "interaction.enclosure.edit")
+}
+
+pub fn enclosure_preview(id: &str) -> bool {
+    enclosure(id) || matches!(id, "interaction.enclosure.check" | "interaction.enclosure.surface")
+}
+
 pub fn active(id: &str) -> bool {
     conductive(id) || matches!(id, "interaction.thermal.radiative" | "interaction.thermal.radiative.edit")
 }
@@ -22,10 +30,11 @@ pub fn active(id: &str) -> bool {
 pub fn accepts_group(id: &str, fields: &Fields) -> impl Fn(&fieldcraft_model::Set) -> bool + use<> {
     use fieldcraft_model::Entity;
     let heat = matches!(id, "model.load.create" | "model.load.edit") && is(fields, "type", "heat_source");
-    let coupling = active(id) || (load_form(id) && matches!(fields.get("type").and_then(Value::as_str), Some("convection" | "solar_flux")));
+    let volume = enclosure_preview(id);
+    let coupling = volume || active(id) || (load_form(id) && matches!(fields.get("type").and_then(Value::as_str), Some("convection" | "solar_flux")));
     move |group| {
         (!heat && !coupling)
-            || (heat && !group.elements.is_empty())
+            || ((heat || volume) && !group.elements.is_empty())
             || (coupling && !group.faces.is_empty())
             || group.geometry.iter().any(|g| matches!(g.entity, Entity::Body | Entity::Face(_)))
     }
@@ -49,6 +58,19 @@ pub fn timed(f: &Fields) -> bool {
 }
 
 pub fn load_waits(id: &str, f: &Fields) -> Option<&'static str> {
+    if enclosure(id) {
+        if is(f, "definition", "multiple") {
+            return f.get("surfaces").and_then(Value::as_array).is_none_or(Vec::is_empty).then_some("Add a surface group.");
+        }
+        if f.get("set").and_then(Value::as_str).is_none_or(str::is_empty) {
+            return Some("Select a surface group.");
+        }
+        return f
+            .get("emissivity")
+            .and_then(Value::as_f64)
+            .is_none_or(|v| !(v > 0. && v <= 1.))
+            .then_some("Enter an emissivity above zero and at most one.");
+    }
     if !load_form(id) {
         return None;
     }
@@ -127,6 +149,9 @@ pub fn load_note(ui: &mut egui::Ui, id: &str, f: &Fields, units: &DisplaySystem)
 }
 
 pub fn hidden(id: &str, fields: &Fields) -> Vec<&'static str> {
+    if enclosure(id) {
+        return if is(fields, "definition", "multiple") { vec!["set", "emissivity"] } else { vec!["surfaces"] };
+    }
     if load_form(id) && is(fields, "type", "convection") {
         return if mode(fields, "law") == "constant" { vec!["amplitude"] } else { vec!["amplitude", "film"] };
     }
@@ -160,6 +185,30 @@ pub fn prepare(id: &str, mut params: Value) -> Value {
 }
 
 pub fn normalize(id: &str, fields: &mut Fields) {
+    if enclosure(id) {
+        let multiple = fields.get("surfaces").and_then(Value::as_array).is_some_and(|s| s.len() > 1);
+        fields.entry("definition").or_insert_with(|| json!(if multiple { "multiple" } else { "single" }));
+        if is(fields, "definition", "multiple") {
+            let mut first = Fields::new();
+            for key in ["set", "emissivity"] {
+                if let Some(value) = fields.remove(key) {
+                    first.insert(key.into(), value);
+                }
+            }
+            if !first.is_empty() {
+                fields.entry("surfaces").or_insert_with(|| json!([first]));
+            }
+        } else if let Some(Value::Array(rows)) = fields.remove("surfaces")
+            && let Some(row) = rows.first()
+        {
+            for key in ["set", "emissivity"] {
+                if let Some(value) = row.get(key) {
+                    fields.entry(key).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        return;
+    }
     if !active(id) {
         return;
     }
@@ -176,6 +225,65 @@ pub fn normalize(id: &str, fields: &mut Fields) {
     }
     for key in hidden(id, fields) {
         fields.remove(key);
+    }
+}
+
+pub fn enclosure_names(params: &Fields) -> Vec<String> {
+    if let Some(name) = params.get("set").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        return vec![name.into()];
+    }
+    params.get("surfaces").and_then(Value::as_array).into_iter().flatten().filter_map(|s| s.get("set")?.as_str().map(str::to_owned)).collect()
+}
+
+#[derive(Clone)]
+struct GroupCount {
+    revision: u64,
+    names: Vec<String>,
+    message: Result<usize, String>,
+}
+
+pub fn enclosure_status(ui: &egui::Ui, key: egui::Id, session: &Session, id: &str, fields: &Fields) -> Option<Result<usize, String>> {
+    if !enclosure_preview(id) {
+        return None;
+    }
+    let names = enclosure_names(fields);
+    if names.is_empty() {
+        return None;
+    }
+    let key = key.with("enclosure-count");
+    let revision = session.revision();
+    if let Some(c) = ui.data(|d| d.get_temp::<GroupCount>(key)).filter(|c| c.revision == revision && c.names == names) {
+        return Some(c.message);
+    }
+    let message = fieldcraft_engine::cmd::inspect_enclosure(&session.model, &names).map_err(|e| e.to_string()).and_then(|report| {
+        let n = report.normals.len();
+        match report.issue {
+            None => Ok(n),
+            Some(issue) => Err(format!("{n} faces · {issue}")),
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(key, GroupCount { revision, names, message: message.clone() }));
+    Some(message)
+}
+
+pub fn normals(scene: &mut fieldcraft_render::Scene, report: &fieldcraft_engine::cmd::EnclosureInspection, t: &crate::theme::Tokens) {
+    use fieldcraft_render::{SceneLine, Vec3};
+    // Keep the preview legible on a dense mesh. Every face is still checked.
+    let stride = report.normals.len().div_ceil(2048).max(1);
+    for f in report.normals.iter().step_by(stride) {
+        let color = crate::theme::rgb(if f.sees_front { t.ok } else { t.error });
+        let a = Vec3::from(f.center);
+        let n = Vec3::from(f.direction);
+        let u = Vec3::from(f.tangent);
+        let length = f.area.sqrt() * 0.32;
+        let tip = a + n * length;
+        let mut line = |start, end| scene.on_top.push(SceneLine { a: start, b: end, color, width: 2. });
+        line(a, tip);
+        for axis in [u, n.cross(u)] {
+            for sign in [-1., 1.] {
+                line(tip, tip - n * (length * 0.28) + axis * (length * 0.12 * sign));
+            }
+        }
     }
 }
 

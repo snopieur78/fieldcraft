@@ -527,6 +527,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
     if steps.as_ref().is_some_and(Vec::is_empty) {
         hidden.push("activate_in");
     }
+    let enclosure_status = crate::thermal_form::enclosure_status(ui, form_id, session, spec_id, given);
     let thermal = crate::thermal_form::Preview::new(ui, form_id, session, spec_id, given);
     if size_line.is_some() {
         hidden.extend(crate::mesher_form::hidden_main(spec.form.unwrap_or(&[])));
@@ -552,6 +553,13 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
         .or_else(|| hex_card.as_ref().and_then(|c| c.waits))
         .or_else(|| mid_card.as_ref().filter(|_| proposed.is_some()).and_then(|c| c.waits))
         .map(str::to_string)
+        .or_else(|| {
+            if crate::thermal_form::enclosure(spec_id) || spec_id == "interaction.enclosure.surface" {
+                enclosure_status.as_ref()?.as_ref().err().cloned()
+            } else {
+                None
+            }
+        })
         .or_else(|| spec.form.and_then(|fields| crate::form::one_of_waits(ui, form_id, fields, given)));
     let others =
         problems.iter().filter(|(path, _)| !crate::pick_form::said_by_card(path, &hidden)).map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("\n");
@@ -736,6 +744,27 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         merge(&mut out, crate::form::show(ui, t, &cx, rest, &mut obj));
                     }
                     crate::thermal_form::load_note(ui, spec_id, given, &units);
+                    if let Some(status) = &enclosure_status {
+                        match status {
+                            Ok(n) => {
+                                kit::status_line(
+                                    ui,
+                                    &format!("{n} faces · closed surface. Normal probes passed. Arrows point out of the solid."),
+                                    kit::StatusTone::Dim,
+                                );
+                            }
+                            Err(msg) if spec_id == "interaction.enclosure.check" => {
+                                kit::status_line(ui, msg, kit::StatusTone::Error);
+                            }
+                            Err(_) => {
+                                kit::status_line(
+                                    ui,
+                                    "Check the surface selection. Red arrows indicate an escape or a back face.",
+                                    kit::StatusTone::Error,
+                                );
+                            }
+                        }
+                    }
                     if let Some(choices) = &steps {
                         if spec_id == "model.load.create" && given.get("type").and_then(Value::as_str) == Some("temperature") {
                             kit::status_line(
@@ -821,7 +850,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         browse = true;
                     }
                     if out.changed || rows_changed {
-                        if thermal.is_some() {
+                        if thermal.is_some() || crate::thermal_form::enclosure(spec_id) {
                             crate::thermal_form::normalize(spec_id, &mut obj);
                             ui.ctx().request_repaint();
                         }

@@ -1349,6 +1349,9 @@ impl ModelApp {
                         .unwrap_or_else(|| std::path::PathBuf::from(format!("{}.vol", self.model_name())));
                     obj.insert("path".into(), json!(target));
                 }
+                if thermal_form::enclosure(spec.id) {
+                    thermal_form::normalize(spec.id, obj);
+                }
                 let selected = self.selected.clone();
                 let session = &self.session;
                 // A section is assigned to elements: a set of faces, edges or nodes is never its
@@ -1367,6 +1370,13 @@ impl ModelApp {
                 };
                 let needs_second_side = thermal_form::active(spec.id) && !obj.contains_key("surface_b");
                 form::preselect(form, obj, &pick);
+                if thermal_form::enclosure(spec.id)
+                    && obj.get("definition").and_then(Value::as_str) == Some("single")
+                    && !obj.contains_key("set")
+                    && let Some(name) = pick(fieldcraft_engine::schema::Collection::Set)
+                {
+                    obj.insert("set".into(), json!(name));
+                }
                 if !obj.contains_key("activate_in") {
                     activation::preselect(&session.model, spec.id, obj);
                 }
@@ -3013,8 +3023,15 @@ impl ModelApp {
             return (scene, self.pick.overlay.1.clone());
         }
         let sets = self.selected_sets();
-        let thermal = self.dialog.as_ref().is_some_and(|d| thermal_form::active(d.command))
-            || matches!(self.selected, Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling, _)));
+        let thermal = self.dialog.as_ref().is_some_and(|d| thermal_form::active(d.command) || thermal_form::enclosure_preview(d.command))
+            || matches!(
+                self.selected,
+                Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling | browser::Def::RadiativeEnclosure, _))
+            );
+        let enclosure = self
+            .dialog
+            .as_ref()
+            .map_or_else(|| matches!(self.selected, Some((browser::Def::RadiativeEnclosure, _))), |d| thermal_form::enclosure_preview(d.command));
         let cut = self.partition_preview();
         let merge = self.merge_preview();
         let relax_key = self.dialog.as_ref().filter(|d| d.command == "mesh.node.relax").map(|d| d.text.clone());
@@ -3023,8 +3040,9 @@ impl ModelApp {
         let mid_key = self.dialog.as_ref().filter(|d| d.command == midsurface_form::COMMAND).map(|d| d.text.clone());
         // Over result contours the selection is an outline, as the hover is (#207).
         let fill = self.plot.1.is_none();
-        let selected =
-            hash(&|h| (scene, self.pick.generation, &sets, thermal, &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h));
+        let selected = hash(&|h| {
+            (scene, self.pick.generation, &sets, (thermal, enclosure), &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h)
+        });
         let key = hash(&|h| (selected, self.pick.hover_generation).hash(h));
         if self.pick.overlay.0 == Some(key) {
             return (key, self.pick.overlay.1.clone());
@@ -3040,15 +3058,21 @@ impl ModelApp {
                 s.tris.clear();
             }
             // Both sides of a thermal coupling use the same highlight as a selected set.
-            for name in &sets {
-                let Some(mut items) = self.set_items(name) else {
-                    continue;
-                };
+            let cavity = enclosure.then(|| fieldcraft_engine::cmd::inspect_enclosure(&self.session.model, &sets).ok()).flatten();
+            if let Some(report) = &cavity {
+                thermal_form::normals(&mut s, report, &t);
+            }
+            let mut regions = if let Some(report) = cavity {
+                vec![report.normals.into_iter().map(|n| selection::Item::Face(n.face)).collect::<Vec<_>>()]
+            } else {
+                sets.iter().filter_map(|name| self.set_items(name)).collect()
+            };
+            for items in &mut regions {
                 if thermal {
                     items.retain(|i| matches!(i, selection::Item::Geometry(_) | selection::Item::Face(_)));
                 }
                 let highlight = t.glyph_colors().highlight;
-                let m = self.with_picker(|p| p.items_overlay(&items, highlight));
+                let m = self.with_picker(|p| p.items_overlay(items, highlight));
                 s.tris.extend(m.tris);
                 s.lines.extend(m.lines);
                 s.points.extend(m.points);
@@ -3259,12 +3283,19 @@ impl ModelApp {
         if self.dialog.as_ref().is_some_and(|d| set_form::is_set_form(d.command)) {
             return Vec::new();
         }
+        if let Some(d) = self.dialog.as_ref().filter(|d| thermal_form::enclosure_preview(d.command)) {
+            let params = serde_json::from_str::<Value>(&d.text).unwrap_or(Value::Null);
+            return params.as_object().map(thermal_form::enclosure_names).unwrap_or_default();
+        }
         if let Some(d) = self.dialog.as_ref().filter(|d| thermal_form::active(d.command)) {
             let params = serde_json::from_str::<Value>(&d.text).unwrap_or(Value::Null);
             return ["surface_a", "surface_b"].into_iter().filter_map(|k| params.get(k)?.as_str().map(str::to_owned)).collect();
         }
         match &self.selected {
             Some((browser::Def::Set, name)) => vec![name.clone()],
+            Some((browser::Def::RadiativeEnclosure, name)) => {
+                self.session.model.radiative_enclosures().get(name).map(|c| c.surfaces.iter().map(|s| s.set.clone()).collect()).unwrap_or_default()
+            }
             Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling, name)) => {
                 self.session.model.thermal_coupling(name).map(|c| vec![c.surface_a.clone(), c.surface_b.clone()]).unwrap_or_default()
             }

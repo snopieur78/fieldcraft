@@ -743,6 +743,11 @@ pub static CATALOGUE: &[Capability] = &[
         &["interaction.thermal.radiative.edit","interaction.thermal.radiative.delete"],
     ).row_only(),
     ready_more(
+        "interaction.enclosure", "Radiative Enclosure", Interactions, "Constraints",
+        "Exchange radiation among solid face groups in a closed diffuse gray cavity",
+        &["interaction.enclosure.edit","interaction.enclosure.delete","interaction.enclosure.surface","interaction.enclosure.check","interaction.enclosure.factors"],
+    ).row_only(),
+    ready_more(
         "model.conductivity_table.create", "Conductivity Table", Interactions, "Constraints",
         "Tabulate thermal conductivity against temperature and reuse it across gaps",
         &["model.conductivity_table.generate", "model.conductivity_table.edit", "model.conductivity_table.delete"],

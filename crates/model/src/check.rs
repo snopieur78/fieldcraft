@@ -588,6 +588,18 @@ impl Model {
             }
         }
 
+        for (name, c) in &self.radiative_enclosures {
+            for s in &c.surfaces {
+                let group = set_of(&s.set);
+                let solid = |id: &u32| self.elements.get(id).is_some_and(|e| e.kind.dimension() == 3);
+                if (group.faces.is_empty() && group.elements.is_empty())
+                    || !group.faces.iter().all(|f| solid(&f.element))
+                    || !group.elements.iter().all(solid)
+                {
+                    d.error(format!("radiative enclosure `{name}`"), format!("set `{}` must contain solid elements or their faces", s.set));
+                }
+            }
+        }
         for (name, c) in &self.thermal_couplings {
             for set in [&c.surface_a, &c.surface_b] {
                 let faces = &set_of(set).faces;

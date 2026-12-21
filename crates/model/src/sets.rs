@@ -157,6 +157,12 @@ impl Model {
         users.extend(
             self.thermal_couplings.iter().filter(|(_, c)| c.surface_a == set || c.surface_b == set).map(|(n, _)| format!("thermal coupling `{n}`")),
         );
+        users.extend(
+            self.radiative_enclosures
+                .iter()
+                .filter(|(_, c)| c.surfaces.iter().any(|s| s.set == set))
+                .map(|(n, _)| format!("radiative enclosure `{n}`")),
+        );
         users.extend(self.bond_users(set));
         users.extend(self.cyclic_symmetries.iter().filter(|(_, c)| c.low == set || c.high == set).map(|(n, _)| format!("cyclic symmetry `{n}`")));
         users.extend(self.discrete_users(|t| t.set() == Some(set)));

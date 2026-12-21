@@ -266,6 +266,7 @@ pub enum Collection {
     Tie,
     ThermalCoupling,
     RadiativeThermalCoupling,
+    RadiativeEnclosure,
     ConductivityTable,
     Bond,
     Mass,
@@ -330,6 +331,7 @@ impl Collection {
             Collection::Tie => "tie",
             Collection::ThermalCoupling => "thermal_coupling",
             Collection::RadiativeThermalCoupling => "radiative_thermal_coupling",
+            Collection::RadiativeEnclosure => "radiative_enclosure",
             Collection::ConductivityTable => "conductivity_table",
             Collection::Bond => "bond",
             Collection::Mass => "point mass",
@@ -380,6 +382,7 @@ impl Session {
                 let radiation = matches!(c, Collection::RadiativeThermalCoupling);
                 Box::new(m.thermal_couplings().iter().filter(move |(_, c)| c.is_radiative() == radiation).map(|(n, _)| n.as_str()))
             }
+            Collection::RadiativeEnclosure => Box::new(m.radiative_enclosures().keys().map(String::as_str)),
             Collection::ConductivityTable => Box::new(m.conductivity_tables().keys().map(String::as_str)),
             Collection::Bond => Box::new(m.bonds().keys().map(String::as_str)),
             Collection::Mass => Box::new(m.masses().keys().map(String::as_str)),
