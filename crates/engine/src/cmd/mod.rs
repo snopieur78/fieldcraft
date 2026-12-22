@@ -61,6 +61,7 @@ mod path;
 pub(crate) mod plan;
 mod project;
 mod psd;
+pub mod region;
 pub(crate) mod relax;
 mod render;
 pub mod replace;
@@ -334,6 +335,7 @@ pub static ALL: &[CommandSpec] = &[
     solve::PROBE,
     results::DEFORMED,
     results::CONTOUR,
+    region::REGION,
     results::MODES,
     results::ANIMATE,
     results::FRAME,

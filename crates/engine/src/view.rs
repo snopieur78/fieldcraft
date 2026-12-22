@@ -291,11 +291,31 @@ pub struct CapField<'a> {
 /// surface a grid solve's result is sampled on has no elements: its cut is closed in the colour
 /// of a missing value, as its inside has none.
 pub fn cut_scene(scene: &mut Scene, s: &Session, drawn: &DisplayMesh, show: Show, plane: &Plane, field: Option<CapField<'_>>, p: &Palette) {
+    cut_with_hidden(scene, s, drawn, show, plane, field, p, &s.hidden_elements());
+}
+
+/// Cut only elements included in the transient result region, even if a
+/// hidden element shares every corner with visible neighbours.
+pub fn cut_results(scene: &mut Scene, s: &Session, drawn: &DisplayMesh, show: Show, plane: &Plane, field: Option<CapField<'_>>, p: &Palette) {
+    cut_with_hidden(scene, s, drawn, show, plane, field, p, &s.result_hidden_elements());
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cut_with_hidden(
+    scene: &mut Scene,
+    s: &Session,
+    drawn: &DisplayMesh,
+    show: Show,
+    plane: &Plane,
+    field: Option<CapField<'_>>,
+    p: &Palette,
+    hidden: &std::collections::BTreeSet<u32>,
+) {
     clip_scene(scene, plane);
     let mesh_faces = show.mesh && !drawn.tris.is_empty();
     if show.mesh {
         let pos = |label: u32| drawn.node_position(label);
-        let caps = mesh_caps(&s.model, &pos, &s.hidden_elements(), plane);
+        let caps = mesh_caps(&s.model, &pos, hidden, plane);
         match &field {
             Some(f) => {
                 for c in &caps {
@@ -636,7 +656,10 @@ fn picture(s: &Session, p: &Palette, section: Option<Section>, toward: Vec3) -> 
             bodies: Vec::new(),
         };
     }
-    let (base, failed, bodies) = display_parts(s);
+    let (base, failed, bodies) = match s.region_display() {
+        Some(mesh) => (mesh, Vec::new(), Vec::new()),
+        None => display_parts(s),
+    };
     let plane = section_plane(s, section, &base.bounds, toward);
     let mut shown = Shown { failed, ..Shown::default() };
     // A result with nothing to draw (a grid solve's result on a hidden body) leaves the model.
@@ -712,8 +735,9 @@ fn picture(s: &Session, p: &Palette, section: Option<Section>, toward: Vec3) -> 
         let mut values = field_values(&s.model, result, field, pick).ok()?;
         // The range (and the bands) follow what is drawn: the points of a grid result's hidden
         // body have no value.
+        let scoped = own.is_some() || s.result_region().is_some_and(|r| r.local);
         for (v, label) in values.iter_mut().zip(nodes) {
-            if own.is_some() && base.node_position(*label).is_none() {
+            if scoped && base.node_position(*label).is_none() {
                 *v = f64::NAN;
             }
         }
@@ -743,10 +767,10 @@ fn picture(s: &Session, p: &Palette, section: Option<Section>, toward: Vec3) -> 
         }
         scene.tris.extend(context_tris(&drawn, p));
         if let Some(plane) = &plane {
-            cut_scene(&mut scene, s, &drawn, Show::DEFAULT, plane, Some(CapField { at: &at, bands: &bands, color: &color }), p);
+            cut_results(&mut scene, s, &drawn, Show::DEFAULT, plane, Some(CapField { at: &at, bands: &bands, color: &color }), p);
         }
     } else if let Some(plane) = &plane {
-        cut_scene(&mut scene, s, &drawn, Show::DEFAULT, plane, None, p);
+        cut_results(&mut scene, s, &drawn, Show::DEFAULT, plane, None, p);
     }
     let mut bounds = base.bounds;
     bounds.union(drawn.bounds);
