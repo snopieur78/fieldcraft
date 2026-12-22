@@ -3022,12 +3022,33 @@ impl ModelApp {
             }
             return (scene, self.pick.overlay.1.clone());
         }
-        let sets = self.selected_sets();
-        let thermal = self.dialog.as_ref().is_some_and(|d| thermal_form::active(d.command) || thermal_form::enclosure_preview(d.command))
-            || matches!(
-                self.selected,
-                Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling | browser::Def::RadiativeEnclosure, _))
-            );
+        // Saved regions depend only on the definition and scene revision. Defer
+        // their lookup until the cached selection actually needs rebuilding.
+        let draft = self
+            .dialog
+            .as_ref()
+            .filter(|d| {
+                matches!(d.command, "model.load.create" | "model.load.edit" | "model.boundary_condition.create" | "model.boundary_condition.edit")
+            })
+            .map(|d| serde_json::from_str::<Value>(&d.text).unwrap_or_default());
+        let draft_sets = self.dialog.as_ref().map(|_| match &draft {
+            Some(p) => p.get("set").or_else(|| p.pointer("/target/set")).and_then(Value::as_str).map(str::to_owned).into_iter().collect(),
+            None => self.selected_sets(),
+        });
+        let load_kind = match (&draft, &self.selected) {
+            (Some(p), _) => p.get("type").and_then(Value::as_str),
+            (_, Some((browser::Def::Load, name))) if self.dialog.is_none() => self.session.model.load(name).map(|l| l.kind()),
+            _ => None,
+        };
+        let thermal = self.dialog.as_ref().map_or_else(
+            || {
+                matches!(
+                    self.selected,
+                    Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling | browser::Def::RadiativeEnclosure, _))
+                )
+            },
+            |d| thermal_form::active(d.command) || thermal_form::enclosure_preview(d.command),
+        );
         let enclosure = self
             .dialog
             .as_ref()
@@ -3043,7 +3064,20 @@ impl ModelApp {
         // Over result contours the selection is an outline, as the hover is (#207).
         let fill = self.plot.1.is_none();
         let selected = hash(&|h| {
-            (scene, self.pick.generation, &sets, (thermal, enclosure, &caps), &cut, &*merge, &relax_key, &move_key, &hex_key, &mid_key, fill).hash(h)
+            (
+                scene,
+                self.pick.generation,
+                (&self.selected, &draft_sets, load_kind),
+                (thermal, enclosure, &caps),
+                &cut,
+                &*merge,
+                &relax_key,
+                &move_key,
+                &hex_key,
+                &mid_key,
+                fill,
+            )
+                .hash(h)
         });
         let key = hash(&|h| (selected, self.pick.hover_generation).hash(h));
         if self.pick.overlay.0 == Some(key) {
@@ -3059,6 +3093,7 @@ impl ModelApp {
             if !fill {
                 s.tris.clear();
             }
+            let sets = draft_sets.unwrap_or_else(|| self.selected_sets());
             // Both sides of a thermal coupling use the same highlight as a selected set.
             let cavity = caps.and_then(|draft| {
                 let rules = match draft {
@@ -3074,18 +3109,34 @@ impl ModelApp {
             if let Some(report) = &cavity {
                 thermal_form::normals(&mut s, report, &t);
             }
-            let mut regions = if let Some(report) = cavity {
-                vec![report.normals.into_iter().map(|n| selection::Item::Face(n.face)).collect::<Vec<_>>()]
+            // Combine the linked groups before scanning the visible triangles.
+            let mut items: Vec<_> = if let Some(report) = cavity {
+                report.normals.into_iter().map(|n| selection::Item::Face(n.face)).collect()
+            } else if self.dialog.is_none()
+                && let Some((browser::Def::InitialField, name)) = &self.selected
+                && let Some(field) = self.session.model.initial_field(name)
+            {
+                field.nodes().into_iter().map(selection::Item::Node).collect()
             } else {
-                sets.iter().filter_map(|name| self.set_items(name)).collect()
+                sets.iter().filter_map(|name| self.set_items(name, load_kind)).flatten().collect()
             };
-            for items in &mut regions {
-                if thermal {
-                    items.retain(|i| matches!(i, selection::Item::Geometry(_) | selection::Item::Face(_)));
-                }
+            if thermal {
+                items.retain(|i| matches!(i, selection::Item::Geometry(_) | selection::Item::Face(_)));
+            }
+            if !items.is_empty() {
                 let highlight = t.glyph_colors().highlight;
-                let m = self.with_picker(|p| p.items_overlay(items, highlight));
-                s.tris.extend(m.tris);
+                let mut m = self.with_picker(|p| p.items_overlay(&items, highlight));
+                if fill {
+                    // The selected arrows use the same accent as the outline.
+                    // Give their backing faces a softer tint so both stay visible.
+                    if draft.is_some() || matches!(self.selected, Some((browser::Def::Load | browser::Def::BoundaryCondition, _))) {
+                        let tint = theme::rgb(theme::mix(t.panel, t.pick_selected, LIT_ALPHA as f32));
+                        for tri in &mut m.tris {
+                            tri.color = tint;
+                        }
+                    }
+                    s.tris.extend(m.tris);
+                }
                 s.lines.extend(m.lines);
                 s.points.extend(m.points);
             }
@@ -3288,7 +3339,7 @@ impl ModelApp {
         self.selected_seed = Some(edge);
     }
 
-    /// Preview the draft pair while the editor is open, including unsaved changes.
+    /// Follow the selected definition or the current draft while its editor is open.
     fn selected_sets(&self) -> Vec<String> {
         // The editable selection already draws the draft. The last saved group
         // may still contain faces the user just removed.
@@ -3303,25 +3354,27 @@ impl ModelApp {
             let params = serde_json::from_str::<Value>(&d.text).unwrap_or(Value::Null);
             return ["surface_a", "surface_b"].into_iter().filter_map(|k| params.get(k)?.as_str().map(str::to_owned)).collect();
         }
-        match &self.selected {
-            Some((browser::Def::Set, name)) => vec![name.clone()],
-            Some((browser::Def::RadiativeEnclosure, name)) => {
-                self.session.model.radiative_enclosures().get(name).map(|c| c.surfaces.iter().map(|s| s.set.clone()).collect()).unwrap_or_default()
-            }
-            Some((browser::Def::ThermalCoupling | browser::Def::RadiativeThermalCoupling, name)) => {
-                self.session.model.thermal_coupling(name).map(|c| vec![c.surface_a.clone(), c.surface_b.clone()]).unwrap_or_default()
-            }
-            _ => Vec::new(),
-        }
+        self.selected.as_ref().map(|(kind, name)| kind.mesh_sets(&self.session.model, name)).unwrap_or_default()
     }
 
     /// Set `name`'s members as viewport items (design entities by name, mesh items by label).
-    fn set_items(&self, name: &str) -> Option<Vec<selection::Item>> {
-        let set = self.session.model.sets().get(name)?;
+    fn set_items(&self, name: &str, load_kind: Option<&str>) -> Option<Vec<selection::Item>> {
+        let model = &self.session.model;
+        let set = model.set(name)?;
+        // A mixed group can carry both volume and skin. Use exactly the
+        // members read by heat assembly, including faces tagged on a body.
+        match load_kind {
+            Some("heat_source") => return Some(model.resolve_set_partial(name)?.elements.into_iter().map(selection::Item::Element).collect()),
+            Some("convection" | "surface_flux" | "solar_flux" | "radiation") => {
+                return Some(model.resolve_set_partial(name)?.faces.into_iter().map(selection::Item::Face).collect());
+            }
+            _ => {}
+        }
         let items = set.geometry.iter().cloned().map(selection::Item::Geometry);
         let items = items.chain(set.nodes.iter().map(|n| selection::Item::Node(*n)));
         let items = items.chain(set.elements.iter().map(|e| selection::Item::Element(*e)));
-        Some(items.chain(set.faces.iter().map(|f| selection::Item::Face(*f))).collect())
+        let items = items.chain(set.faces.iter().copied().map(selection::Item::Face));
+        Some(items.chain(set.edges.iter().copied().map(selection::Item::Edge)).collect())
     }
 
     /// Drop selected nodes, elements and element faces the model no longer has (after an edit,

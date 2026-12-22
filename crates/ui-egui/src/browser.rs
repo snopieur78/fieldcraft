@@ -17,6 +17,7 @@
 //! them; the motion arrow on a moving boundary condition's icon is FieldCraft's own.
 
 mod create;
+mod regions;
 mod step_tree;
 
 use egui::{Color32, FontId, Rect, Sense, Stroke, Vec2, pos2, vec2};
