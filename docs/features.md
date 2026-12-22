@@ -6,7 +6,7 @@ Every entry is a toolbar button. **Ready** entries run their command; **coming s
 shown greyed with the roadmap milestone that brings them (ROADMAP.md). Scripts, the command line,
 the control channel and AI agents over MCP (docs/mcp.md) run the same commands.
 
-135 ready, 49 coming soon.
+141 ready, 49 coming soon.
 
 ## Geometry
 
@@ -134,7 +134,13 @@ the control channel and AI agents over MCP (docs/mcp.md) run the same commands.
 | Supports | Boundary Condition — Fixed, displacement, symmetry, frictionless or cylindrical support on a set or reference point, or a remote displacement | ready | `model.boundary_condition.create`, `model.boundary_condition.edit`, `model.boundary_condition.delete` |
 | Supports | Symmetry Plane — A symmetry condition on the faces of a datum plane | ready | `model.boundary_condition.symmetry` |
 | Supports | Remote Displacement — A point's translations and rotations imposed on a region | ready | `model.boundary_condition.remote` |
-| Loads | Load — Mechanical loads, surface heat flux, convection, Solar Flux, radiation and heat sources. Map initial temperature and residual stress from another analysis | ready | `model.load.create`, `model.load.edit`, `model.load.delete`, `model.initial_field.map`, `model.initial_field.delete` |
+| Loads | Load — Mechanical and electromagnetic loads, including temperature for thermal expansion. Map initial temperature and residual stress from another analysis | ready | `model.load.create`, `model.load.edit`, `model.load.delete`, `model.initial_field.map`, `model.initial_field.delete` |
+| Thermal Loads | Heat Source — Apply heat generation per unit volume to a region | ready | `model.load.create {"type":"heat_source"}` |
+| Thermal Loads | Surface Heat Flux — Apply a prescribed heat flux to a surface | ready | `model.load.create {"type":"surface_flux"}` |
+| Thermal Loads | Solar Flux — Apply absorbed solar irradiance with a constant, periodic or tabulated profile | ready | `model.load.create {"type":"solar_flux"}` |
+| Thermal BCs | Prescribed Temperature — Hold a region at a prescribed temperature in a thermal step | ready | `model.boundary_condition.create {"type":"temperature"}` |
+| Thermal BCs | Convection — Exchange heat with a fluid through a constant, correlated or tabulated film coefficient | ready | `model.load.create {"type":"convection"}` |
+| Thermal BCs | External Radiation — Exchange radiation with the external surroundings at a prescribed ambient temperature | ready | `model.load.create {"type":"radiation"}` |
 | Flow | Inlet & Outlet — Velocity inlets, pressure outlets, walls, moving and slip walls, symmetry planes, periodic faces; held temperatures, heat fluxes and adiabatic faces; conducting solids' temperature limits | ready | `model.fluid_domain.boundary`, `model.fluid_domain.thermal_boundary`, `model.fluid_domain.limit`, `model.fluid_domain.absorbing_layer`, `model.fluid_domain.actuator_disk`, `model.fluid_region.boundary`, `model.fluid_region.check` |
 
 ## Steps

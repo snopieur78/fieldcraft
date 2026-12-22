@@ -306,7 +306,19 @@ impl Form<'_> {
             {
                 let current = obj.get(tag).and_then(Value::as_str).map(str::to_string);
                 let path = join(prefix, tag);
-                if let Some(t) = self.variant_choice(ui, f, variants, current.as_deref(), &path) {
+                // Fixed presets hide only the selector. Their variant fields still render.
+                // Keep film/radiation edits in the BC family and out of New Load.
+                let visible;
+                let choices = if prefix.is_empty() && tag == "type" && variants.iter().any(|v| v.tag == "solar_flux") {
+                    let exchange = current.as_deref().is_some_and(crate::thermal_form::exchange_bc);
+                    visible = variants.iter().copied().filter(|v| crate::thermal_form::exchange_bc(v.tag) == exchange).collect::<Vec<_>>();
+                    visible.as_slice()
+                } else {
+                    variants
+                };
+                if !(prefix.is_empty() && self.cx.hidden.contains(&tag))
+                    && let Some(t) = self.variant_choice(ui, f, choices, current.as_deref(), &path)
+                {
                     *obj = schema::switch_variant(f, common, obj, &t);
                     self.touch(&path);
                 }
