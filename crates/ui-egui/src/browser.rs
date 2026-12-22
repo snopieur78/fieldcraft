@@ -1,21 +1,23 @@
 //! The browser (left): the model as a tree, with no row of its own (the document tab names it).
 //! Geometry (the parts and assemblies of [`crate::parts`], their bodies, datums and partitions)
 //! and Mesh (one row per part when there are several) with eye toggles, then the model's
-//! definitions (sets, materials, sections, steps, loads and boundary conditions, interactions)
+//! definitions (sets, materials, sections, loads and boundary conditions, interactions)
 //! with counts (Loads & BCs and Interactions with eye toggles for their viewport symbols), and
-//! the solved steps' results. Clicking a definition, datum or partition selects it (its
+//! results followed by steps with expandable links to their inputs. Clicking a definition, datum or partition selects it (its
 //! properties show on the right), a double click opens its edit form, and clicking a result step
 //! shows it. Each item the viewport draws on its own (bodies, surfaces, datums, boundary
 //! conditions, loads, reference points, couplings) has its own eye, and a right click on an item
 //! opens its menu ([`crate::menu`]: edit, hide, isolate, active in step, delete).
 //! Up and Down move keyboard focus through the expanded tree and scroll the focused row into view.
 //!
-//! The tree lists only what the model has: a node shows once it holds an item ([`holds`]), so an
-//! empty model shows none; the setup's progress and the next step to take are the Stages dock's
-//! and the Study card's, so the rows carry no status marks. The card is as tall as its rows.
+//! On the Model workspace, the setup folders stay available on a mesh for
+//! creating their first definition. Elsewhere only populated folders appear.
 //!
 //! Rows are the kit's tree rows (`solidcraft_ui_kit::tree_row`), as SolidCraft's browser draws
 //! them; the motion arrow on a moving boundary condition's icon is FieldCraft's own.
+
+mod create;
+mod step_tree;
 
 use egui::{Color32, FontId, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use fieldcraft_engine::schema::Collection;
@@ -32,9 +34,9 @@ use crate::theme::Tokens;
 use solidcraft_ui_kit as kit;
 
 /// The browser's top-level nodes below the model, in order (`ui.inspect`'s `browser`).
-pub const NODES: [&str; 10] = ["geometry", "mesh", "sets", "materials", "sections", "steps", "loads", "interactions", "fluids", "results"];
+pub const NODES: [&str; 10] = ["geometry", "mesh", "sets", "materials", "sections", "loads", "interactions", "fluids", "results", "steps"];
 
-/// Whether `node` holds anything the tree lists under it: the tree draws only such nodes.
+/// Visibility shared by drawing and ui.inspect.
 fn holds(app: &ModelApp, node: &str) -> bool {
     let m = &app.session.model;
     match node {
@@ -43,6 +45,11 @@ fn holds(app: &ModelApp, node: &str) -> bool {
         }
         "mesh" => !m.nodes().is_empty() || !m.seeds().is_empty() || m.global_size().is_some() || !mesh_items(m).is_empty(),
         "results" => app.session.external_results().is_some() || has_native_results(app),
+        "sets" | "loads" | "interactions" | "steps" | "materials" | "sections"
+            if app.ui.workspace == fieldcraft_engine::catalogue::Workspace::Model && !m.nodes().is_empty() =>
+        {
+            true
+        }
         key => GROUPS.iter().find(|(k, ..)| *k == key).is_some_and(|(_, _, kinds)| !group_items(m, key, kinds).is_empty()),
     }
 }
@@ -1022,7 +1029,14 @@ fn item_row(app: &mut ModelApp, ui: &mut egui::Ui, id: egui::Id, mut row: Row, t
     {
         tree.actions.push(Act::Menu(target.clone(), a));
     }
-    if r.eye {
+    if (r.fold || (r.clicked && !r.double && row.fold == Some(false)))
+        && let Target::Def(Def::Step, name) = &target
+    {
+        tree.actions.push(Act::Fold(step_tree::key(name)));
+        if !r.fold {
+            tree.actions.push(Act::Focus(target));
+        }
+    } else if r.eye {
         tree.actions.push(Act::Menu(target, if row.eye == Some(true) { Action::Hide } else { Action::Show }));
     } else if r.double && matches!(target, Target::View(_)) {
         tree.actions.push(Act::Menu(target, Action::Restore));
@@ -1042,6 +1056,7 @@ fn item_row(app: &mut ModelApp, ui: &mut egui::Ui, id: egui::Id, mut row: Row, t
 /// What the browser asks for after drawing (it cannot run commands while it borrows the model).
 enum Act {
     Fold(String),
+    Create(&'static str, Option<String>),
     Select(Def, String),
     /// Select (or deselect) the seed on this edge.
     SelectSeed(fieldcraft_model::GeometryRef),
@@ -1130,6 +1145,7 @@ pub(crate) fn body(app: &mut ModelApp, ui: &mut egui::Ui) -> f32 {
         });
     for a in tree.actions {
         match a {
+            Act::Create(command, step) => create::start(app, command, step.as_deref()),
             Act::Fold(key) => {
                 if !app.tree_open.remove(&key) {
                     app.tree_open.insert(key);
@@ -1330,32 +1346,30 @@ fn mesh_items(m: &Model) -> Vec<Item> {
     out
 }
 
-/// The definition groups below Mesh: key, label and the kinds each lists.
+const INTERACTIONS: &[Def] = &[
+    Def::ReferencePoint,
+    Def::Coupling,
+    Def::Contact,
+    Def::Tie,
+    Def::ThermalCoupling,
+    Def::RadiativeThermalCoupling,
+    Def::RadiativeEnclosure,
+    Def::ConductivityTable,
+    Def::Bond,
+    Def::Spring,
+    Def::Connector,
+    Def::Mass,
+];
+
+/// Definition folders in display order. Results appear just before Steps.
 const GROUPS: [(&str, &str, &[Def]); 7] = [
     ("sets", "Groups (Sets)", &[Def::Set]),
     ("materials", "Materials", &[Def::Material]),
     ("sections", "Sections", &[Def::Section]),
-    ("steps", "Steps", &[Def::Step]),
     ("loads", "Loads & BCs", &[Def::BoundaryCondition, Def::Load, Def::InitialField]),
-    (
-        "interactions",
-        "Interactions",
-        &[
-            Def::ReferencePoint,
-            Def::Coupling,
-            Def::Contact,
-            Def::Tie,
-            Def::ThermalCoupling,
-            Def::RadiativeThermalCoupling,
-            Def::RadiativeEnclosure,
-            Def::ConductivityTable,
-            Def::Bond,
-            Def::Spring,
-            Def::Connector,
-            Def::Mass,
-        ],
-    ),
+    ("interactions", "Interactions", INTERACTIONS),
     ("fluids", "Fluid Domains", &[Def::FluidDomain, Def::FluidRegion]),
+    ("steps", "Steps", &[Def::Step]),
 ];
 
 /// How many items the browser lists under the group `key` (`loads`, `interactions`…).
@@ -1741,6 +1755,9 @@ fn rows(app: &mut ModelApp, ui: &mut egui::Ui, tree: &mut Tree) {
     }
     // Definitions.
     for (key, label, kinds) in GROUPS {
+        if key == "steps" {
+            result_rows(app, ui, tree);
+        }
         if !holds(app, key) {
             continue;
         }
@@ -1764,6 +1781,9 @@ fn rows(app: &mut ModelApp, ui: &mut egui::Ui, tree: &mut Tree) {
             },
             tree,
         );
+        if let Some(response) = &r.response {
+            create::context(app, response, key, None, tree);
+        }
         if r.eye
             && let Some(v) = eye_flag(&mut app.ui, key)
         {
@@ -1773,11 +1793,18 @@ fn rows(app: &mut ModelApp, ui: &mut egui::Ui, tree: &mut Tree) {
         }
         if open(app, key) {
             for item in items {
-                item.draw(app, ui, 2, tree);
+                if key == "steps" {
+                    step_tree::draw(app, ui, tree, item);
+                } else {
+                    item.draw(app, ui, 2, tree);
+                }
             }
         }
     }
-    // Results.
+}
+
+fn result_rows(app: &mut ModelApp, ui: &mut egui::Ui, tree: &mut Tree) {
+    let open = |app: &ModelApp, key: &str| app.tree_open.contains(key);
     if holds(app, "results") {
         let steps: Vec<(String, bool)> = app.session.result_steps().map(|(n, c)| (n.to_string(), c)).collect();
         let imported = app.session.external_results().map(|s| s.frames.len());
@@ -2143,7 +2170,7 @@ pub(crate) mod tests {
 
     /// The top-level nodes a drawn frame shows, as it published them in the kit's registry
     /// (`browser:node:<node>`).
-    fn drawn_nodes(app: &mut ModelApp) -> Vec<String> {
+    pub(super) fn drawn_nodes(app: &mut ModelApp) -> Vec<String> {
         let ctx = egui::Context::default();
         settle(app, &ctx, vec2(1400.0, 1400.0));
         solidcraft_ui_registry::handles("browser:node:")
@@ -2163,13 +2190,12 @@ pub(crate) mod tests {
     }
 
     /// Every row's text drawn last frame (the kit's `row:<label>` handles).
-    fn row_texts() -> Vec<String> {
+    pub(super) fn row_texts() -> Vec<String> {
         solidcraft_ui_registry::handles("row:").into_iter().map(|(h, _)| h.trim_start_matches("row:").to_string()).collect()
     }
 
-    /// The browser lists only what the model has (owner: "whatever we add, not things we don't
-    /// have and are empty"): an empty model shows no node, a design Geometry alone, a mesh brings
-    /// Mesh, a material Materials; no row offers to add anything.
+    /// A blank document stays empty. On a mesh the Model workspace exposes
+    /// creation folders, while the Mesh workspace only lists populated groups.
     #[test]
     fn nodes_appear_as_the_model_gets_them() {
         let mut app = ModelApp::new(Session::default());
@@ -2186,23 +2212,26 @@ pub(crate) mod tests {
         inspect_matches_frame(&mut app);
 
         app.run("model.material.create", json!({"name": "Steel", "elastic": {"type": "isotropic", "young": 210000, "poisson": 0.3}})).unwrap();
+        assert!(holds(&app, "sets") && holds(&app, "steps") && holds(&app, "loads") && holds(&app, "interactions"));
+        inspect_matches_frame(&mut app);
+        app.ui.select_workspace(fieldcraft_engine::catalogue::Workspace::Mesh);
         assert_eq!(shown_nodes(&mut app), ["geometry", "mesh", "materials"]);
         inspect_matches_frame(&mut app);
         assert!(row_texts().iter().all(|t| !t.starts_with(['+', '＋'])), "{:?}", row_texts());
     }
 
-    /// A fresh sample shows only the nodes it fills: the cantilever has no interactions, fluid
-    /// domains or results, and no row offers to add anything.
+    /// Steps stay last even when the solve adds a Results folder.
     #[test]
-    fn a_sample_shows_only_its_non_empty_nodes() {
+    fn steps_follow_setup_and_results() {
         let mut app = ModelApp::new(Session::default());
         app.run_script(&fieldcraft_engine::sample::cantilever_mesh()).unwrap();
-        assert_eq!(shown_nodes(&mut app), ["geometry", "mesh", "sets", "materials", "sections", "steps", "loads"]);
+        assert_eq!(shown_nodes(&mut app), ["geometry", "mesh", "sets", "materials", "sections", "loads", "interactions", "steps"]);
         inspect_matches_frame(&mut app);
         let rows = row_texts();
         assert!(!rows.is_empty() && rows.iter().all(|t| !t.starts_with(['+', '＋'])), "{rows:?}");
         app.run("solve.run", json!({})).unwrap();
-        assert!(shown_nodes(&mut app).contains(&"results".to_string()));
+        assert!(shown_nodes(&mut app).ends_with(&["results".into(), "steps".into()]));
+        inspect_matches_frame(&mut app);
     }
 
     /// A solved cantilever whose section was deleted after the solve keeps its results: Results
@@ -2215,6 +2244,8 @@ pub(crate) mod tests {
         app.run("results.clear", json!({})).unwrap();
         app.run("model.section.delete", json!({"name": "Beam"})).unwrap();
         assert!(app.session.result_steps().next().is_some(), "the solve's results stay");
+        assert_eq!(group_len(&app.session.model, "sections"), 0);
+        app.ui.select_workspace(fieldcraft_engine::catalogue::Workspace::Results);
         let shown = shown_nodes(&mut app);
         assert!(shown.contains(&"results".to_string()) && !shown.contains(&"sections".to_string()), "{shown:?}");
         inspect_matches_frame(&mut app);
@@ -2235,6 +2266,8 @@ pub(crate) mod tests {
         script.push(json!({"command": "model.step.create", "params": {"name": "Load", "procedure": {"type": "static"}, "loads": ["Push"]}}));
         let mut app = ModelApp::new(Session::default());
         app.run_script(&Value::Array(script)).unwrap();
+        assert_eq!(group_len(&app.session.model, "materials"), 0);
+        app.ui.select_workspace(fieldcraft_engine::catalogue::Workspace::Mesh);
         let drawn = drawn_nodes(&mut app);
         assert!(drawn.iter().any(|n| n == "loads") && !drawn.iter().any(|n| n == "materials"), "{drawn:?}");
         inspect_matches_frame(&mut app);

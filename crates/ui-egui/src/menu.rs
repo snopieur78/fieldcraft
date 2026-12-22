@@ -1213,6 +1213,44 @@ mod tests {
         [vec![egui::Event::PointerMoved(at), press(true)], vec![press(false)]]
     }
 
+    #[test]
+    fn folder_right_click_opens_a_creation_form_without_modifying_the_model() {
+        for (folder, label, command, kind) in [
+            ("Loads & BCs", "Convection", "model.load.create", Some("convection")),
+            ("Interactions", "Radiative Enclosure", "interaction.enclosure", None),
+            ("Groups (Sets)", "New Element Group", "model.set.create", None),
+            ("Steps", "New Heat Transfer Step", "model.step.create", None),
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = ModelApp::new(Session::default());
+            app.run_script(&fieldcraft_engine::sample::cantilever_mesh()).unwrap();
+            app.ui.select_workspace(fieldcraft_engine::catalogue::Workspace::Model);
+            let revision = app.session.revision();
+            let mut labels = vec![];
+            for _ in 0..3 {
+                labels = hover_frame(&mut app, &ctx, vec![]).1;
+            }
+            for (text, button) in [(folder, egui::PointerButton::Secondary), (label, egui::PointerButton::Primary)] {
+                let at = labels
+                    .iter()
+                    .find(|(t, at)| {
+                        t.trim_end_matches('…') == text && (button != egui::PointerButton::Secondary || app.layout["browser"].contains(*at))
+                    })
+                    .map(|(_, at)| *at)
+                    .unwrap_or_else(|| panic!("{text} missing under {folder}"));
+                for events in click(at, button).into_iter().chain([vec![], vec![], vec![]]) {
+                    labels = hover_frame(&mut app, &ctx, events).1;
+                }
+            }
+            let (opened, p) = app.dialog_params().unwrap();
+            assert_eq!(opened, command, "{folder}");
+            if let Some(tag) = kind {
+                assert_eq!(p["type"], tag);
+            }
+            assert_eq!(app.session.revision(), revision);
+        }
+    }
+
     /// Draws `app` a few frames, then for each of `clicks` (a layout region, a label, a button)
     /// clicks with the button on the widget with that label in that region and draws on; every
     /// hover text drawn.

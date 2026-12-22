@@ -1994,6 +1994,11 @@ mod tests {
         let browser = app.layout["browser"];
         let gap = kit::Container::new(&ctx, kit::Surface::Panel).gap();
         for command in ["model.material.create", "model.set.create"] {
+            // Groups open on Geometry. Only Model shows empty authoring folders,
+            // so compare the entire card to its size in the command's workspace.
+            app.ui.select_tab(fieldcraft_engine::catalogue::stage_tab(command).unwrap());
+            frames_at(&mut app, &ctx, size, 3);
+            let browser = app.layout["browser"];
             app.start(command).unwrap();
             frames_at(&mut app, &ctx, size, 3);
             assert!(!app.layout.contains_key("browser"), "{command}: the browser gives way");
