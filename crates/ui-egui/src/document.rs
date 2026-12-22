@@ -68,6 +68,7 @@ impl ModelApp {
             display: _,
             glyphs: _,
             plot: _,
+            region_cache,
             probe,
             // The units the probe was read in, followed by [`ModelApp::follow_units`].
             shown_units: _,
@@ -177,6 +178,7 @@ impl ModelApp {
             face_words,
             auto_size,
         } = self;
+        *region_cache = None;
         *hex_slot = None;
         *hex_detect = Default::default();
         *mid_propose = Default::default();

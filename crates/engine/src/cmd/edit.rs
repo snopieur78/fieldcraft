@@ -265,6 +265,7 @@ fn prepare_replay_session(s: &Session, undo_budget: Option<usize>) -> Session {
         external_view: s.external_view.clone(),
         saved_external_view: s.saved_external_view.clone(),
         results_view: s.results_view.clone(),
+        result_region: None,
         section: s.section,
         style: s.style,
         limits: s.limits,

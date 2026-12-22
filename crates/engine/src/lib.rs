@@ -426,6 +426,8 @@ pub struct Session {
     saved_external_view: Option<external_view::ExternalView>,
     /// What the results display shows (`results.*`); `None` shows the model.
     pub results_view: Option<results::ResultsView>,
+    /// Temporary display only. Never part of the model, saved views or results.
+    result_region: Option<Arc<cmd::region::Region>>,
     /// The section plane the viewport and pictures cut the model by (`view.section`, in metres);
     /// `None` draws it whole.
     pub section: Option<fieldcraft_render::section::Plane>,

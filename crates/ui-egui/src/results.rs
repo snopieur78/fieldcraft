@@ -410,7 +410,7 @@ pub fn prepare(session: &Session, base: &DisplayMesh, pick: Pick, bodies: &[&str
         let (lo, hi) = layer.map_or((lo, hi), |l| l.range);
         // One colour scale across the frames, unless the view fixes the range itself.
         let (lo, hi) = match result.kind() {
-            Kind::FluidFv(_) if view.range_min.is_none() || view.range_max.is_none() => {
+            Kind::FluidFv(_) if session.result_region().is_none_or(|r| !r.local) && (view.range_min.is_none() || view.range_max.is_none()) => {
                 let (a, b) = all_frames_range(session, result, field, pick, &wall_nodes);
                 (a.min(lo), b.max(hi))
             }
@@ -429,7 +429,9 @@ pub fn prepare(session: &Session, base: &DisplayMesh, pick: Pick, bodies: &[&str
         Some(Arc::new(Contour { field, bands, min, max, values, wall }))
     });
     // A finite-volume step's field is nodal, coloured on the mesh; its streamlines go over it.
-    let (flow, flow_error) = match matches!(result.kind(), Kind::FluidFv(_)).then(|| trace(session, view, result, pick, base, bodies)) {
+    let (flow, flow_error) = match (session.result_region().is_none() && matches!(result.kind(), Kind::FluidFv(_)))
+        .then(|| trace(session, view, result, pick, base, bodies))
+    {
         Some(Ok(flow)) => (Some(Arc::new(flow)), None),
         Some(Err(error)) => (None, Some(error)),
         None => (None, None),
@@ -534,7 +536,7 @@ fn contour_scene(s: &mut Scene, plot: &Plot, style: Style, show: crate::scene::S
     let palette = t.palette();
     let Some(c) = plot.contour.as_ref().filter(|_| style != Style::Wireframe && show.mesh) else {
         if let Some((x, plane)) = &section {
-            fieldcraft_engine::view::cut_scene(s, x, &plot.display, show, plane, None, &palette);
+            fieldcraft_engine::view::cut_results(s, x, &plot.display, show, plane, None, &palette);
         }
         return;
     };
@@ -549,7 +551,7 @@ fn contour_scene(s: &mut Scene, plot: &Plot, style: Style, show: crate::scene::S
     if let Some((x, plane)) = &section {
         let at = |l: u32| c.at(nodes, l);
         let field = fieldcraft_engine::view::CapField { at: &at, bands: &c.bands, color: &color };
-        fieldcraft_engine::view::cut_scene(s, x, &plot.display, show, plane, Some(field), &palette);
+        fieldcraft_engine::view::cut_results(s, x, &plot.display, show, plane, Some(field), &palette);
     }
 }
 

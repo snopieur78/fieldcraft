@@ -592,7 +592,12 @@ pub(crate) fn body(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens) -> f32 {
     });
     let k = solidcraft_theme::Tokens::get();
     let scroll = egui::ScrollArea::vertical().id_salt("fc_results_scroll").min_scrolled_height(0.0).auto_shrink([false, false]).show(ui, |ui| {
-        egui::Frame::NONE.inner_margin(crate::context::panel_body_margin(&k)).show(ui, |ui| {
+        // The Region selector above the scroll area already supplies row spacing.
+        let mut margin = crate::context::panel_body_margin(&k);
+        if app.session.supports_result_region() {
+            margin.top = 0;
+        }
+        egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = k.form_gap_y;
             if let Some((reason, steps)) = &stopped {
                 crate::monitor::finished_banner(ui, reason, *steps);
@@ -629,6 +634,7 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
             }
         })
     });
+    crate::results_region::range(&app.session, ui, &mut run);
     let shown = plot.view.contour.map_or("None", Field::label);
     kit::row(ui, "Contours", |ui| {
         kit::bounded_dropdown_menu(ui, "fc_results_field", shown, ui.available_width(), |ui| {
@@ -775,6 +781,9 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
         kit::status_line(ui, &format!("f = {f}"), kit::StatusTone::Dim);
     } else if let Kind::Heat(h) = plot.result.kind() {
         kit::divider(ui, "fc_results_heat");
+        if app.session.result_region().is_some() {
+            kit::status_line(ui, "Heat balance for the entire step", kit::StatusTone::Dim);
+        }
         heat_flows(ui, &fieldcraft_engine::results::heat_flows(h, &plot.units), &plot.units);
     } else if let Kind::Magnetostatic(m) = plot.result.kind() {
         kit::divider(ui, "fc_results_magnetostatic");
@@ -812,6 +821,9 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
         }
     }
     if matches!(plot.result.kind(), Kind::FluidFv(_)) {
+        if app.session.result_region().is_some() && plot.view.flow.as_ref().is_some_and(|flow| flow.streamlines.is_some()) {
+            kit::status_line(ui, "Show all to see streamlines", kit::StatusTone::Dim);
+        }
         kit::divider(ui, "fc_results_forces");
         forces_card(app, plot, ui, &mut run);
     }

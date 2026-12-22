@@ -780,6 +780,7 @@ fn view_save(s: &mut Session, _: &Value) -> Result<Value> {
 fn clear(s: &mut Session, _: &Value) -> Result<Value> {
     crate::external_view::hide(s);
     s.results_view = None;
+    s.result_region = None;
     Ok(json!({"view": null}))
 }
 
