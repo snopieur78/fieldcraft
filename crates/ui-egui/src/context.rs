@@ -315,6 +315,9 @@ pub(crate) fn form_picks(app: &ModelApp) -> bool {
 /// The open form's title: its command's label, or `Edit <label> (Step n)` when it edits a History
 /// step.
 pub(crate) fn form_title(d: &crate::ParamsDialog) -> Option<String> {
+    if let Some(entry) = crate::thermal_form::thermal_entry(d) {
+        return Some(format!("New {}", entry.label));
+    }
     let label = fieldcraft_engine::find_command(d.command)?.label;
     Some(match d.edit_index {
         Some(index) => format!("Edit {} (Step {})", label.trim_start_matches("Edit "), index + 1),
@@ -523,6 +526,9 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
     let by_size = crate::pick_form::by_size(ui, form_id, spec.form.unwrap_or(&[]), given);
     let mut hidden = crate::pick_form::hidden(spec.id, target, given);
     hidden.extend(crate::thermal_form::hidden(spec.id, given));
+    if crate::thermal_form::thermal_entry(d).is_some() {
+        hidden.push("type");
+    }
     let steps = d.edit_index.is_none().then(|| crate::activation::choices(&session.model, spec_id, given)).flatten();
     if steps.as_ref().is_some_and(Vec::is_empty) {
         hidden.push("activate_in");
@@ -1988,6 +1994,11 @@ mod tests {
         let browser = app.layout["browser"];
         let gap = kit::Container::new(&ctx, kit::Surface::Panel).gap();
         for command in ["model.material.create", "model.set.create"] {
+            // Groups open on Geometry. Only Model shows empty authoring folders,
+            // so compare the entire card to its size in the command's workspace.
+            app.ui.select_tab(fieldcraft_engine::catalogue::stage_tab(command).unwrap());
+            frames_at(&mut app, &ctx, size, 3);
+            let browser = app.layout["browser"];
             app.start(command).unwrap();
             frames_at(&mut app, &ctx, size, 3);
             assert!(!app.layout.contains_key("browser"), "{command}: the browser gives way");

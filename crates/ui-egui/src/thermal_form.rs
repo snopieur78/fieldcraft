@@ -44,6 +44,19 @@ fn is(fields: &Fields, key: &str, value: &str) -> bool {
     fields.get(key).and_then(Value::as_str) == Some(value)
 }
 
+/// Convection and external radiation are stored as load records for the
+/// solver, but users assign them as thermal boundary conditions.
+pub(crate) fn exchange_bc(tag: &str) -> bool {
+    matches!(tag, "convection" | "radiation")
+}
+
+/// Presets open one dedicated editor while keeping the original command,
+/// units, target selection and load activation machinery.
+pub(crate) fn thermal_entry(dialog: &crate::ParamsDialog) -> Option<&'static fieldcraft_engine::catalogue::Capability> {
+    let entry = fieldcraft_engine::catalogue::find(dialog.entry?)?;
+    matches!(entry.panel, "Thermal Loads" | "Thermal BCs").then_some(entry)
+}
+
 fn load_form(id: &str) -> bool {
     matches!(id, "model.load.create" | "model.load.edit")
 }
