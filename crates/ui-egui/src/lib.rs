@@ -70,6 +70,7 @@ pub mod reply;
 pub mod report;
 pub mod results;
 pub mod results_panel;
+mod results_region;
 pub mod samples;
 pub mod scene;
 pub mod selection;
@@ -525,13 +526,17 @@ pub struct Probe {
 impl Probe {
     /// Whether it belongs to `plot`: read on its step, mode and frame.
     pub fn shows_on(&self, plot: &results::Plot) -> bool {
-        self.step == plot.view.step && self.mode == plot.pick.mode && self.frame == plot.pick.frame
+        self.step == plot.view.step
+            && self.mode == plot.pick.mode
+            && self.frame == plot.pick.frame
+            && (plot.result.nodes().is_empty() || plot.node_position(self.node).is_some())
     }
 }
 
 /// What a results plot was built for.
 #[derive(Clone, Debug, PartialEq)]
 struct PlotKey {
+    region: Option<results_region::Key>,
     revision: u64,
     /// The result's identity: every solve stores a new one.
     result: usize,
@@ -660,6 +665,7 @@ pub struct ModelApp {
     glyphs: Glyphs,
     /// The results plot and what it was built for.
     plot: (Option<PlotKey>, Option<Arc<results::Plot>>),
+    region_cache: Option<results_region::Cache>,
     /// The node probed last (a click on a results plot).
     pub probe: Option<Probe>,
     /// The display units the probe, the reaction sums and the XY series were read in.
@@ -910,6 +916,7 @@ impl ModelApp {
             display: (None, DisplayMesh::default()),
             glyphs: Glyphs::default(),
             plot: (None, None),
+            region_cache: None,
             probe: None,
             shown_units: String::new(),
             reactions: None,
@@ -1088,6 +1095,9 @@ impl ModelApp {
             }
             e => Failure { message: e.to_string(), refused: None },
         });
+        if r.is_ok() && id == "results.region" {
+            self.reframe = framing::Reframe::merge(self.reframe, framing::Reframe::IfOffscreen);
+        }
         if r.is_ok() && matches!(id, "results.animate" | "results.import.vtu") {
             self.external_clock = None;
         }
@@ -1944,6 +1954,7 @@ impl ModelApp {
         let frame = results::frame(view, result, self.now);
         let pick = results::pick(view, result, frame);
         Some(PlotKey {
+            region: results_region::key(&self.session),
             revision: self.revision,
             result: Arc::as_ptr(result) as usize,
             current,
@@ -1961,14 +1972,18 @@ impl ModelApp {
         let key = self.plot_key();
         if self.plot.0 != key {
             self.display();
+            let region = key.as_ref().and_then(|k| k.region.as_ref());
+            results_region::Cache::update(&mut self.region_cache, &self.session, self.revision, region);
+            let mesh = self.region_cache.as_ref().map_or(&self.display.1, |c| &c.mesh);
+            let range_mesh = if region.is_some_and(|(_, local)| *local) { mesh } else { &self.display.1 };
             let still = key.as_ref().map(|k| PlotKey { frame: None, ..k.clone() });
             let bodies: Vec<&str> = self.pick.names.iter().map(|n| n.name.as_str()).collect();
             if self.prepared.0 != still {
                 let pick = key.as_ref().map(|k| k.pick).unwrap_or_default();
-                self.prepared = (still, results::prepare(&self.session, &self.display.1, pick, &bodies).unwrap_or_default());
+                self.prepared = (still, results::prepare(&self.session, range_mesh, pick, &bodies).unwrap_or_default());
             }
             let frame = key.as_ref().and_then(|k| k.frame);
-            let p = key.as_ref().and_then(|_| results::plot(&self.session, &self.display.1, &bodies, frame, &self.prepared.1));
+            let p = key.as_ref().and_then(|_| results::plot(&self.session, mesh, &bodies, frame, &self.prepared.1));
             self.plot = (key, p.map(Arc::new));
         }
         self.plot.1.clone()
@@ -2701,6 +2716,11 @@ impl ModelApp {
         if self.external_drawn().is_some() {
             return self.external_bounds;
         }
+        if let (Some(cache), Some(plot)) = (&self.region_cache, &self.plot.1) {
+            let mut bounds = cache.mesh.bounds;
+            bounds.union(plot.display.bounds);
+            return bounds;
+        }
         let mut bounds = self.display.1.bounds;
         if let Some(p) = &self.plot.1 {
             bounds.union(p.display.bounds);
@@ -2787,8 +2807,11 @@ impl ModelApp {
                 curves: false,
             });
         }
-        let index = self.pick_index();
         let plot = self.plot();
+        let index = match &self.region_cache {
+            Some(cache) => cache.index.clone(),
+            None => self.pick_index(),
+        };
         let (show_mesh, show_geometry) = (self.ui.show_mesh, self.ui.show_geometry);
         let display = plot.as_ref().map_or(&self.display.1, |p| &p.display);
         let mesh_faces = show_mesh && !display.tris.is_empty();

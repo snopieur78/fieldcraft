@@ -18,6 +18,18 @@ and the interface has resistance 1/(hA) = 25 K/W. Adding the three resistances
 in series gives 80 K / 50 K/W = **1.6 W** from A to B. The interface temperatures
 are **80 °C** at node 11 and **40 °C** at node 100.
 
+## Inspect the bars separately
+
+After solving, open **Results → Region**. Check **Barre-A** and set **Range**
+to **Visible**. With both legend limits on Auto, the temperature spans
+80–100 °C. Select **Barre-B** alone to see 20–40 °C. Switch to **Global**
+to compare the bars on the same 20–100 °C colour scale.
+
+Check both groups to see their union, or use **Show all** to remove the
+filter. The filter only changes the results display. The step heat balance,
+the 1.6 W transfer and the model's groups stay unchanged. The interface
+groups contain faces only and do not appear in the element list.
+
 ## Try a smaller coupling
 
 In **Groups (Sets)**, edit each interface with **El. faces → Ids**. Keep just

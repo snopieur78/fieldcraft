@@ -337,11 +337,16 @@ const ASK: &str = "Ask, or type a command…";
 /// the card sizes to (the controls fill the card's room and scroll in it).
 fn results(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, margin: egui::Margin) -> f32 {
     let clear = egui::Frame::NONE.inner_margin(egui::Margin { bottom: 0, ..margin }).show(ui, |ui| {
-        let clear = kit::button(ui, "Clear results", kit::Button::Normal);
-        app.place("study:clear_results", clear.rect);
-        if clear.clicked() {
-            clear_results(app);
-        }
+        ui.horizontal(|ui| {
+            let clear = kit::button(ui, "Clear results", kit::Button::Normal);
+            app.place("study:clear_results", clear.rect);
+            if clear.clicked() {
+                clear_results(app);
+            }
+            if !crate::monitor::active(app) {
+                crate::results_region::controls(app, ui);
+            }
+        });
     });
     clear.response.rect.height() + ui.spacing().item_spacing.y + crate::results_panel::body(app, ui, t)
 }
