@@ -2,7 +2,8 @@
 //! from the capability catalogue (`fieldcraft_engine::catalogue`), drawn by the kit's ribbon
 //! (`solidcraft_ui_kit::ribbon`) as SolidCraft's is.
 //!
-//! Each panel shows its entries, ready and coming soon (greyed, with their milestone), as labelled
+//! Thermal Loads and Thermal BC each open one menu. Other panels show their entries,
+//! ready and coming soon (greyed, with their milestone), as labelled
 //! buttons over its label: all of them up to [`MAX_BUTTONS`], else the first [`SHOWN_WITH_MORE`]
 //! and a More button that opens the drop-down. The label opens
 //! the panel's drop-down, which lists every entry of the panel: ready ones with their related
@@ -80,6 +81,16 @@ pub enum Fit {
     Menu,
 }
 
+/// These panels are always a single menu, even on a wide ribbon. Keep all
+/// entries for search, automation and the overflow menu.
+fn thermal_menu(entries: &[Capability]) -> Option<&'static str> {
+    match entries.first()?.panel {
+        "Thermal Loads" => Some("Thermal Loads"),
+        "Thermal BCs" => Some("Thermal BC"),
+        _ => None,
+    }
+}
+
 /// The buttons a panel shows: every entry up to [`MAX_BUTTONS`], else its first [`SHOWN_WITH_MORE`]
 /// (the rest are in the drop-down, opened by the More button).
 pub fn buttons(entries: &'static [Capability]) -> Vec<&'static Capability> {
@@ -89,7 +100,13 @@ pub fn buttons(entries: &'static [Capability]) -> Vec<&'static Capability> {
 /// [`buttons`] among the entries `listed` accepts.
 fn buttons_of(entries: &'static [Capability], listed: impl Fn(&str) -> bool) -> Vec<&'static Capability> {
     let all: Vec<_> = entries.iter().filter(|c| !c.row_only && listed(c.id)).collect();
-    let shown = if all.len() <= MAX_BUTTONS { all.len() } else { SHOWN_WITH_MORE };
+    let shown = if thermal_menu(entries).is_some() {
+        1
+    } else if all.len() <= MAX_BUTTONS {
+        all.len()
+    } else {
+        SHOWN_WITH_MORE
+    };
     all.into_iter().take(shown).collect()
 }
 
@@ -276,13 +293,14 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
             .zip(keys.iter().zip(&states))
             .zip(&more_ids)
             .map(|(((entries, shown), (key, states)), more_id)| {
-                let panel = entries.first().map_or("", |c| c.panel);
+                let menu = thermal_menu(entries);
+                let panel = menu.unwrap_or_else(|| entries.first().map_or("", |c| c.panel));
                 let of = |c: &Capability| entries.iter().position(|e| e.id == c.id).and_then(|i| states.get(i));
                 // A group is as wide as its buttons; its label (and its arrow) must fit under them,
                 // so a short group's buttons widen to its label ("Boundary Conditions" over one
                 // button would run into the next group's label).
-                let has_more = shown.len() < entries.iter().filter(|c| !c.row_only && app.listed(c.id)).count();
-                let mut widths: Vec<f32> = shown.iter().map(|c| button_width(&painter, c.button_label())).collect();
+                let has_more = menu.is_none() && shown.len() < entries.iter().filter(|c| !c.row_only && app.listed(c.id)).count();
+                let mut widths: Vec<f32> = shown.iter().map(|c| button_width(&painter, menu.unwrap_or(c.button_label()))).collect();
                 if has_more {
                     widths.push(button_width(&painter, MORE_LABEL));
                 }
@@ -294,21 +312,31 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ribbon::Group {
                     key,
                     name: panel,
-                    label: panel,
+                    label: if menu.is_some() { "" } else { panel },
                     tip: panel,
                     buttons: shown
                         .iter()
                         .zip(&widths)
                         .map(|(c, width)| ribbon::Button {
-                            id: c.id,
-                            run: if c.id == THERMAL_BUTTON { THERMAL_MENU } else { c.id },
-                            label: c.button_label(),
-                            name: if c.id == THERMAL_BUTTON { c.button_label() } else { c.label },
+                            id: if menu.is_some() { key } else { c.id },
+                            run: if menu.is_some() {
+                                more_id
+                            } else if c.id == THERMAL_BUTTON {
+                                THERMAL_MENU
+                            } else {
+                                c.id
+                            },
+                            label: menu.unwrap_or(c.button_label()),
+                            name: menu.unwrap_or_else(|| if c.id == THERMAL_BUTTON { c.button_label() } else { c.label }),
                             icon: icon_of(c),
                             size: ribbon::ButtonSize { width: width + extra, min_width: ribbon::BUTTON_MIN_WIDTH + extra },
-                            enabled: of(c).is_some_and(|s| s.enabled),
+                            enabled: menu.is_some() || of(c).is_some_and(|s| s.enabled),
                             planned: false,
-                            pressed: of(c).is_some_and(|s| s.running),
+                            pressed: if menu.is_some() {
+                                app.ui.menu.as_ref() == Some(key) || states.iter().any(|s| s.running)
+                            } else {
+                                of(c).is_some_and(|s| s.running)
+                            },
                             exit: false,
                             split: None,
                             app_paints: false,
@@ -363,6 +391,10 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
         let mut thermal_anchor = None;
         for d in &out.buttons {
             let Some(c) = shown.get(d.group).and_then(|s| s.get(d.index)) else { continue };
+            if let Some(label) = panels.get(d.group).and_then(|p| thermal_menu(p)) {
+                let _ = d.response.clone().backing_on_hover_text(label);
+                continue;
+            }
             if c.id == THERMAL_BUTTON {
                 thermal_anchor = Some((d.group, d.whole));
             }
@@ -378,11 +410,12 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
         let mut anchors: Vec<(usize, Rect)> = Vec::new();
         for g in &out.groups {
             let (Some(entries), Some(key)) = (panels.get(g.group), keys.get(g.group)) else { continue };
-            app.panel_rects.push((key.clone(), g.label));
-            let (rect, fit) = if g.collapsed { (g.rect, Fit::Collapsed) } else { (Rect::NOTHING, Fit::Menu) };
+            let single = g.collapsed || thermal_menu(entries).is_some();
+            app.panel_rects.push((key.clone(), if thermal_menu(entries).is_some() { g.rect } else { g.label }));
+            let (rect, fit) = if single { (g.rect, Fit::Collapsed) } else { (Rect::NOTHING, Fit::Menu) };
             let rest: Vec<&'static str> = entries.iter().map(|c| c.id).filter(|id| !app.toolbar_rects.iter().any(|(on, ..)| on == id)).collect();
             app.toolbar_rects.extend(rest.into_iter().map(|id| (id, rect, fit)));
-            anchors.push((g.group, if g.collapsed { g.rect } else { g.label }));
+            anchors.push((g.group, if single { g.rect } else { g.label }));
         }
         for (gi, entries) in panels.iter().enumerate() {
             if !out.groups.iter().any(|g| g.group == gi) {
@@ -711,7 +744,13 @@ mod tests {
             for p in catalogue::panels(tab) {
                 let b = buttons(p);
                 let on_buttons: Vec<&Capability> = p.iter().filter(|c| !c.row_only).collect();
-                let want = if on_buttons.len() <= MAX_BUTTONS { on_buttons.len() } else { SHOWN_WITH_MORE };
+                let want = if matches!(p[0].panel, "Thermal Loads" | "Thermal BCs") {
+                    1
+                } else if on_buttons.len() <= MAX_BUTTONS {
+                    on_buttons.len()
+                } else {
+                    SHOWN_WITH_MORE
+                };
                 assert_eq!(b.len(), want, "{tab:?} {}", p[0].panel);
                 assert!(b.iter().zip(&on_buttons).all(|(c, e)| c.id == e.id), "catalogue order");
             }

@@ -1214,6 +1214,43 @@ mod tests {
     }
 
     #[test]
+    fn each_thermal_ribbon_menu_opens_three_presets_and_waits_for_a_choice() {
+        use crate::toolbar::{Fit, panel_key};
+        use fieldcraft_engine::catalogue::Tab;
+        for (panel, id, kind) in
+            [("Thermal Loads", "model.load.solar_flux", "solar_flux"), ("Thermal BCs", "model.boundary_condition.convection", "convection")]
+        {
+            let ctx = egui::Context::default();
+            let mut app = ModelApp::new(Session::default());
+            app.run_script(&fieldcraft_engine::sample::cantilever_mesh()).unwrap();
+            app.ui.select_tab(Tab::Loads);
+            let key = panel_key(Tab::Loads, panel);
+            let frame = |app: &mut ModelApp, events| {
+                hover_frame(app, &ctx, events);
+            };
+            for _ in 0..3 {
+                frame(&mut app, vec![]);
+            }
+            let press = |app: &mut ModelApp, at| {
+                for events in click(at, egui::PointerButton::Primary).into_iter().chain([vec![], vec![], vec![]]) {
+                    frame(app, events);
+                }
+            };
+            let region = app.panel_rects.iter().find(|(k, _)| k == &key).unwrap().1;
+            assert_eq!(app.toolbar_rects.iter().filter(|(_, r, f)| *r == region && *f == Fit::Collapsed).count(), 3);
+            press(&mut app, region.center());
+            assert!(app.dialog.is_none());
+            assert_eq!(app.ui.menu.as_ref(), Some(&key));
+            let menu = app.layout["toolbar_dropdown"];
+            let rows: Vec<_> = app.toolbar_rects.iter().filter(|(_, r, f)| *f == Fit::Menu && menu.contains(r.center())).collect();
+            assert_eq!(rows.len(), 3);
+            let at = rows.iter().find(|(cmd, _, _)| *cmd == id).unwrap().1.center();
+            press(&mut app, at);
+            assert_eq!(app.dialog_params().unwrap().1["type"], kind);
+        }
+    }
+
+    #[test]
     fn folder_right_click_opens_a_creation_form_without_modifying_the_model() {
         for (folder, label, command, kind) in [
             ("Loads & BCs", "Convection", "model.load.create", Some("convection")),
