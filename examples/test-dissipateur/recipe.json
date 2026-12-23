@@ -116,5 +116,5 @@
   {"command":"view.save","params":{"name":"Electronique","camera":{"yaw":-28,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":false}},
   {"command":"view.restore","params":{"name":"Ailettes"}},
   {"command":"view.hide","params":{"items":[{"name":"Pertes-RF","kind":"load"},{"name":"Pertes-commande","kind":"load"},{"name":"Air-canaux","kind":"load"},{"name":"Air-chants","kind":"load"},{"name":"Air-exterieur","kind":"load"},{"name":"IR-chants","kind":"load"},{"name":"IR-exterieur","kind":"load"},{"name":"Soleil-midi","kind":"load"},{"name":"Soleil-cycle","kind":"load"},{"name":"Air-cycle","kind":"load"},{"name":"Support-45C","kind":"boundary_condition"}]}},
-  {"command":"file.save_as","params":{"path":"examples/thermal-5g/antenne-5g.fc","results":false}}
+  {"command":"file.save_as","params":{"path":"examples/test-dissipateur/test-dissipateur.fc","results":false}}
 ]

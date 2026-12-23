@@ -127,6 +127,11 @@ the prescribed solar flux over each increment, including sunrise, sunset and tab
 The load readout shows instantaneous end power, which can be zero even when the last
 increment received sunlight. Try the [solar plate example](../../../examples/thermal-solar/).
 
+The [finned heat sink example](../../../examples/test-dissipateur/README.md)
+combines solar heating, convection, thermal interfaces and radiative enclosures
+on 20,316 solid elements. Use **Results → Step** to compare the steady cases
+and the 24-hour transient. Its README includes the regression test commands.
+
 ### Material data
 
 Material properties: `thermal.conductivity` (k, or [kx, ky, kz] along the global axes),

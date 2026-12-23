@@ -1,0 +1,99 @@
+<!DOCTYPE html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test dissipateur · FieldCraft</title>
+<style>*{box-sizing:border-box}body{max-width:980px;margin:32px auto;padding:0 24px;color:#183346;background:#fafbfc;font:16px/1.48 system-ui}header{font-weight:700;letter-spacing:2px;color:#126761;font-size:13px;border-top:4px solid;padding-top:16px}h1{font-size:clamp(24px,4vw,36px);line-height:1.15;letter-spacing:-.03em}h2{font-size:22px;margin-top:30px}a{color:#0062a1}figure{margin:0}section{display:flex;flex-wrap:wrap;gap:14px}figure{flex:1;min-width:215px}img{width:100%;height:320px;object-fit:contain;background:#e4e9ef;border-radius:6px}svg{display:block;width:100%;background:white;border-radius:6px}circle:hover{r:6}figcaption,small{font-size:14px}summary{cursor:pointer}th,td{text-align:right;border-bottom:1px solid #dfe5e9;padding:.55em}td:first-child,th:first-child{text-align:left}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}p{max-width:83ch}footer{margin:32px 0;padding-top:10px;border-top:1px solid #bbc6ce}strong{color:#993e24}svg text{font:13px system-ui;fill:#3f5466}@media print{body{margin:0}img{height:240px}section,svg,table{break-inside:avoid}}</style>
+<header>FIELDCRAFT · TEST DISSIPATEUR · 14 CANAUX</header><h1>Le jeu d’air chauffe la carte de commande</h1>
+<p>À midi, un pad de 1 mm à la place du jeu d’air de même épaisseur abaisse la température maximale de la carte de <strong>115,35 à 97,31 °C</strong>. Le point chaud se déplace vers le module RF-06. Cette comparaison suppose un pad en contact parfait sur toute l’empreinte.</p>
+<section><figure><img src="rf.png" alt="Carte et six amplificateurs"><figcaption>Électronique · Midi · 91,26 à 115,35 °C</figcaption></figure><figure><img src="cooler.png" alt="Semelle et ailettes"><figcaption>Dissipateur isolé · Midi · 91,26 à 103,80 °C</figcaption></figure><figure><img src="mesh.png" alt="Maillage des ailettes"><figcaption>Semelle et 15 ailettes · 16 500 Hex8</figcaption></figure></section>
+<h2>Températures maximales par groupe</h2><table><thead>
+<tr><th>Essai</th><th>Carte</th><th>Modules RF</th><th>Semelle</th></tr></thead><tbody>
+<tr><th>Midi</th><td>115,35 °C</td><td>107,01 °C</td><td>103,80 °C</td></tr>
+<tr><th>Nuit</th><td>102,69 °C</td><td>93,86 °C</td><td>90,85 °C</td></tr>
+<tr><th>Banc à 45 °C</th><td>75,07 °C</td><td>62,04 °C</td><td>57,17 °C</td></tr>
+<tr><th>Midi avec pad</th><td>97,31 °C</td><td>107,01 °C</td><td>103,79 °C</td></tr></tbody></table>
+<p>Les modules et la carte dissipent ensemble 372 W. Le soleil ajoute 119,34 W à midi. Les 491,34 W ressortent par convection (324,62 W), par les ouvertures des canaux (102,19 W) et par rayonnement extérieur direct (64,53 W).</p>
+<h2>Cycle de 24 h · maximum nodal en °C</h2>
+<p><b style="color:#bb4126">● Commande</b>　<b style="color:#0062a1">● Amplificateurs</b>　<b style="color:#0b7963">● Ailettes</b>　<small>Fond jaune de 6 h à 18 h, période ensoleillée</small></p>
+<svg viewBox="0 0 885 315"><rect x="246" y="10" width="402" height="270" fill="#fff3cd"/>
+<path d="M45 280 H849" stroke="#d6e0e8"/><text x="35" y="284" text-anchor="end">30</text>
+<path d="M45 235 H849" stroke="#d6e0e8"/><text x="35" y="239" text-anchor="end">45</text>
+<path d="M45 190 H849" stroke="#d6e0e8"/><text x="35" y="194" text-anchor="end">60</text>
+<path d="M45 145 H849" stroke="#d6e0e8"/><text x="35" y="149" text-anchor="end">75</text>
+<path d="M45 100 H849" stroke="#d6e0e8"/><text x="35" y="104" text-anchor="end">90</text>
+<path d="M45 55 H849" stroke="#d6e0e8"/><text x="35" y="59" text-anchor="end">105</text>
+<path d="M45 10 H849" stroke="#d6e0e8"/><text x="35" y="14" text-anchor="end">120</text><text x="45" y="302" text-anchor="middle">0 h</text><text x="145.5" y="302" text-anchor="middle">3 h</text><text x="246" y="302" text-anchor="middle">6 h</text><text x="346.5" y="302" text-anchor="middle">9 h</text><text x="447" y="302" text-anchor="middle">12 h</text><text x="547.5" y="302" text-anchor="middle">15 h</text><text x="648" y="302" text-anchor="middle">18 h</text><text x="748.5" y="302" text-anchor="middle">21 h</text><text x="849" y="302" text-anchor="middle">24 h</text><g fill="#bb4126"><polyline fill="none" stroke="#bb4126" stroke-width="2.7" points="45,265 78.5,118.12361800000002 112,78.591703 145.5,67.48228900000001 179,64.37447200000003 212.5,63.510621999999984 246,63.271255 279.5,62.69090800000001 313,59.09154699999999 346.5,54.671446 380,51.85315600000001 413.5,51.24298299999998 447,51.310156000000006 480.5,48.92323300000001 514,47.884996 547.5,47.2903 581,48.46028800000002 614.5,51.99622900000003 648,56.50642600000003 681.5,61.05814299999997 715,62.57076699999999 748.5,63.00946899999997 782,63.132475 815.5,63.16663299999999 849,63.17608899999999"/>
+<circle cx="45" cy="265" r="3.3"><title>Commande · 0 h · 35,00 °C</title></circle>
+<circle cx="78.5" cy="118.12361800000002" r="3.3"><title>Commande · 1 h · 83,96 °C</title></circle>
+<circle cx="112" cy="78.591703" r="3.3"><title>Commande · 2 h · 97,14 °C</title></circle>
+<circle cx="145.5" cy="67.48228900000001" r="3.3"><title>Commande · 3 h · 100,84 °C</title></circle>
+<circle cx="179" cy="64.37447200000003" r="3.3"><title>Commande · 4 h · 101,88 °C</title></circle>
+<circle cx="212.5" cy="63.510621999999984" r="3.3"><title>Commande · 5 h · 102,16 °C</title></circle>
+<circle cx="246" cy="63.271255" r="3.3"><title>Commande · 6 h · 102,24 °C</title></circle>
+<circle cx="279.5" cy="62.69090800000001" r="3.3"><title>Commande · 7 h · 102,44 °C</title></circle>
+<circle cx="313" cy="59.09154699999999" r="3.3"><title>Commande · 8 h · 103,64 °C</title></circle>
+<circle cx="346.5" cy="54.671446" r="3.3"><title>Commande · 9 h · 105,11 °C</title></circle>
+<circle cx="380" cy="51.85315600000001" r="3.3"><title>Commande · 10 h · 106,05 °C</title></circle>
+<circle cx="413.5" cy="51.24298299999998" r="3.3"><title>Commande · 11 h · 106,25 °C</title></circle>
+<circle cx="447" cy="51.310156000000006" r="3.3"><title>Commande · 12 h · 106,23 °C</title></circle>
+<circle cx="480.5" cy="48.92323300000001" r="3.3"><title>Commande · 13 h · 107,03 °C</title></circle>
+<circle cx="514" cy="47.884996" r="3.3"><title>Commande · 14 h · 107,37 °C</title></circle>
+<circle cx="547.5" cy="47.2903" r="3.3"><title>Commande · 15 h · 107,57 °C</title></circle>
+<circle cx="581" cy="48.46028800000002" r="3.3"><title>Commande · 16 h · 107,18 °C</title></circle>
+<circle cx="614.5" cy="51.99622900000003" r="3.3"><title>Commande · 17 h · 106,00 °C</title></circle>
+<circle cx="648" cy="56.50642600000003" r="3.3"><title>Commande · 18 h · 104,50 °C</title></circle>
+<circle cx="681.5" cy="61.05814299999997" r="3.3"><title>Commande · 19 h · 102,98 °C</title></circle>
+<circle cx="715" cy="62.57076699999999" r="3.3"><title>Commande · 20 h · 102,48 °C</title></circle>
+<circle cx="748.5" cy="63.00946899999997" r="3.3"><title>Commande · 21 h · 102,33 °C</title></circle>
+<circle cx="782" cy="63.132475" r="3.3"><title>Commande · 22 h · 102,29 °C</title></circle>
+<circle cx="815.5" cy="63.16663299999999" r="3.3"><title>Commande · 23 h · 102,28 °C</title></circle>
+<circle cx="849" cy="63.17608899999999" r="3.3"><title>Commande · 24 h · 102,27 °C</title></circle></g><g fill="#0062a1"><polyline fill="none" stroke="#0062a1" stroke-width="2.7" points="45,265 78.5,134.863141 112,102.37926699999997 145.5,93.239983 179,90.695131 212.5,89.98997800000001 246,89.79489999999998 279.5,89.21700700000002 313,85.29590200000001 346.5,80.69924800000001 380,77.960554 413.5,77.562142 447,77.74267900000001 480.5,75.02518599999999 514,74.00027500000002 547.5,73.367413 581,74.66901100000001 614.5,78.47343699999999 648,83.175904 681.5,87.89492200000001 715,89.21629299999998 748.5,89.58104199999997 782,89.68183600000003 815.5,89.7097 849,89.717401"/>
+<circle cx="45" cy="265" r="3.3"><title>Amplificateurs · 0 h · 35,00 °C</title></circle>
+<circle cx="78.5" cy="134.863141" r="3.3"><title>Amplificateurs · 1 h · 78,38 °C</title></circle>
+<circle cx="112" cy="102.37926699999997" r="3.3"><title>Amplificateurs · 2 h · 89,21 °C</title></circle>
+<circle cx="145.5" cy="93.239983" r="3.3"><title>Amplificateurs · 3 h · 92,25 °C</title></circle>
+<circle cx="179" cy="90.695131" r="3.3"><title>Amplificateurs · 4 h · 93,10 °C</title></circle>
+<circle cx="212.5" cy="89.98997800000001" r="3.3"><title>Amplificateurs · 5 h · 93,34 °C</title></circle>
+<circle cx="246" cy="89.79489999999998" r="3.3"><title>Amplificateurs · 6 h · 93,40 °C</title></circle>
+<circle cx="279.5" cy="89.21700700000002" r="3.3"><title>Amplificateurs · 7 h · 93,59 °C</title></circle>
+<circle cx="313" cy="85.29590200000001" r="3.3"><title>Amplificateurs · 8 h · 94,90 °C</title></circle>
+<circle cx="346.5" cy="80.69924800000001" r="3.3"><title>Amplificateurs · 9 h · 96,43 °C</title></circle>
+<circle cx="380" cy="77.960554" r="3.3"><title>Amplificateurs · 10 h · 97,35 °C</title></circle>
+<circle cx="413.5" cy="77.562142" r="3.3"><title>Amplificateurs · 11 h · 97,48 °C</title></circle>
+<circle cx="447" cy="77.74267900000001" r="3.3"><title>Amplificateurs · 12 h · 97,42 °C</title></circle>
+<circle cx="480.5" cy="75.02518599999999" r="3.3"><title>Amplificateurs · 13 h · 98,32 °C</title></circle>
+<circle cx="514" cy="74.00027500000002" r="3.3"><title>Amplificateurs · 14 h · 98,67 °C</title></circle>
+<circle cx="547.5" cy="73.367413" r="3.3"><title>Amplificateurs · 15 h · 98,88 °C</title></circle>
+<circle cx="581" cy="74.66901100000001" r="3.3"><title>Amplificateurs · 16 h · 98,44 °C</title></circle>
+<circle cx="614.5" cy="78.47343699999999" r="3.3"><title>Amplificateurs · 17 h · 97,18 °C</title></circle>
+<circle cx="648" cy="83.175904" r="3.3"><title>Amplificateurs · 18 h · 95,61 °C</title></circle>
+<circle cx="681.5" cy="87.89492200000001" r="3.3"><title>Amplificateurs · 19 h · 94,04 °C</title></circle>
+<circle cx="715" cy="89.21629299999998" r="3.3"><title>Amplificateurs · 20 h · 93,59 °C</title></circle>
+<circle cx="748.5" cy="89.58104199999997" r="3.3"><title>Amplificateurs · 21 h · 93,47 °C</title></circle>
+<circle cx="782" cy="89.68183600000003" r="3.3"><title>Amplificateurs · 22 h · 93,44 °C</title></circle>
+<circle cx="815.5" cy="89.7097" r="3.3"><title>Amplificateurs · 23 h · 93,43 °C</title></circle>
+<circle cx="849" cy="89.717401" r="3.3"><title>Amplificateurs · 24 h · 93,43 °C</title></circle></g><g fill="#0b7963"><polyline fill="none" stroke="#0b7963" stroke-width="2.7" points="45,265 78.5,144.592576 112,112.083211 145.5,103.147219 179,100.68507999999997 212.5,100.00549000000001 246,99.817744 279.5,99.357013 313,95.600401 346.5,91.197742 380,88.63658199999998 413.5,88.375945 447,88.66990900000002 480.5,85.89063700000003 514,84.78309999999999 547.5,84.04806400000001 581,85.221226 614.5,88.85552200000001 648,93.360298 681.5,97.986061 715,99.260557 748.5,99.61196799999999 782,99.708988 815.5,99.735796 849,99.743203"/>
+<circle cx="45" cy="265" r="3.3"><title>Ailettes · 0 h · 35,00 °C</title></circle>
+<circle cx="78.5" cy="144.592576" r="3.3"><title>Ailettes · 1 h · 75,14 °C</title></circle>
+<circle cx="112" cy="112.083211" r="3.3"><title>Ailettes · 2 h · 85,97 °C</title></circle>
+<circle cx="145.5" cy="103.147219" r="3.3"><title>Ailettes · 3 h · 88,95 °C</title></circle>
+<circle cx="179" cy="100.68507999999997" r="3.3"><title>Ailettes · 4 h · 89,77 °C</title></circle>
+<circle cx="212.5" cy="100.00549000000001" r="3.3"><title>Ailettes · 5 h · 90,00 °C</title></circle>
+<circle cx="246" cy="99.817744" r="3.3"><title>Ailettes · 6 h · 90,06 °C</title></circle>
+<circle cx="279.5" cy="99.357013" r="3.3"><title>Ailettes · 7 h · 90,21 °C</title></circle>
+<circle cx="313" cy="95.600401" r="3.3"><title>Ailettes · 8 h · 91,47 °C</title></circle>
+<circle cx="346.5" cy="91.197742" r="3.3"><title>Ailettes · 9 h · 92,93 °C</title></circle>
+<circle cx="380" cy="88.63658199999998" r="3.3"><title>Ailettes · 10 h · 93,79 °C</title></circle>
+<circle cx="413.5" cy="88.375945" r="3.3"><title>Ailettes · 11 h · 93,87 °C</title></circle>
+<circle cx="447" cy="88.66990900000002" r="3.3"><title>Ailettes · 12 h · 93,78 °C</title></circle>
+<circle cx="480.5" cy="85.89063700000003" r="3.3"><title>Ailettes · 13 h · 94,70 °C</title></circle>
+<circle cx="514" cy="84.78309999999999" r="3.3"><title>Ailettes · 14 h · 95,07 °C</title></circle>
+<circle cx="547.5" cy="84.04806400000001" r="3.3"><title>Ailettes · 15 h · 95,32 °C</title></circle>
+<circle cx="581" cy="85.221226" r="3.3"><title>Ailettes · 16 h · 94,93 °C</title></circle>
+<circle cx="614.5" cy="88.85552200000001" r="3.3"><title>Ailettes · 17 h · 93,71 °C</title></circle>
+<circle cx="648" cy="93.360298" r="3.3"><title>Ailettes · 18 h · 92,21 °C</title></circle>
+<circle cx="681.5" cy="97.986061" r="3.3"><title>Ailettes · 19 h · 90,67 °C</title></circle>
+<circle cx="715" cy="99.260557" r="3.3"><title>Ailettes · 20 h · 90,25 °C</title></circle>
+<circle cx="748.5" cy="99.61196799999999" r="3.3"><title>Ailettes · 21 h · 90,13 °C</title></circle>
+<circle cx="782" cy="99.708988" r="3.3"><title>Ailettes · 22 h · 90,10 °C</title></circle>
+<circle cx="815.5" cy="99.735796" r="3.3"><title>Ailettes · 23 h · 90,09 °C</title></circle>
+<circle cx="849" cy="99.743203" r="3.3"><title>Ailettes · 24 h · 90,09 °C</title></circle></g></svg>
+<p>Survole les points pour lire les températures horaires. Le pic sur la carte atteint <strong>107,57 °C à 15 h</strong>. Le cycle inclut un renforcement de la convection en journée et un départ à froid. Il s’agit d’un scénario distinct du calcul stationnaire de midi.</p>
+<footer><a href="temperatures.csv">Températures calculées par groupe (CSV)</a> · <a href="temperatures-pad.csv">Variante pad (CSV)</a> · <a href="../test-dissipateur.fc">Modèle initial</a> · <a href="../variante-pad.json">Script du pad</a> · <a href="../variante-enceinte.json">Script de l’enceinte unique</a><p><small>Étude numérique illustrative · 20 316 Hex8 · 30 639 nœuds · Air à 35 °C. Les paramètres sont hypothétiques et les températures concernent les solides équivalents. Pour qualifier une antenne, il faudrait mesurer l’environnement et les caractéristiques thermiques réelles.</small></p></footer></html>

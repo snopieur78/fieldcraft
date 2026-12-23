@@ -1,5 +1,5 @@
 [
-  {"command":"file.open","params":{"path":"examples/thermal-5g/antenne-5g.fc"}},
+  {"command":"file.open","params":{"path":"examples/test-dissipateur/test-dissipateur.fc"}},
   {"command":"interaction.enclosure.delete","params":{"name":"IR-01"}},
   {"command":"interaction.enclosure.delete","params":{"name":"IR-02"}},
   {"command":"interaction.enclosure.delete","params":{"name":"IR-03"}},
@@ -1632,5 +1632,5 @@
   {"command":"view.save","params":{"name":"Cycle-24h-Ailettes","camera":{"yaw":147,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
   {"command":"view.save","params":{"name":"Cycle-24h-Electronique","camera":{"yaw":-28,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
   {"command":"view.restore","params":{"name":"Midi-Electronique"}},
-  {"command":"file.save_as","params":{"path":"target/antenne-5g-enceinte-unique.fc","results":true}}
+  {"command":"file.save_as","params":{"path":"target/test-dissipateur-enceinte-unique.fc","results":true}}
 ]

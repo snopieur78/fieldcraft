@@ -1,4 +1,4 @@
-# Dissipateur passif d’une antenne active 5G
+# Test thermique d’un dissipateur à ailettes
 
 Le modèle représente le dos d’une antenne verticale par forte chaleur.
 Il sert à comparer les interfaces entre des modules électroniques et le dissipateur,
@@ -7,12 +7,18 @@ Les dimensions, les puissances dissipées et le climat décrivent un scénario d
 Les températures sont celles des solides équivalents et ne donnent pas les températures
 de jonction des puces.
 
+Le [bilan illustré](bilan/bilan.html) s’ouvre localement dans un navigateur.
+Il compare le modèle à 14 canaux avec la variante à pad thermique.
+Les [températures par groupe](bilan/temperatures.csv) et les
+[résultats avec pad](bilan/temperatures-pad.csv) sont des exports de référence
+en °C. Relancer le calcul dans FieldCraft laisse ces fichiers inchangés.
+
 ## Première utilisation
 
-Ouvrir [antenne-5g.fc](antenne-5g.fc) dans FieldCraft ou lancer depuis la racine du dépôt
+Ouvrir [test-dissipateur.fc](test-dissipateur.fc) dans FieldCraft ou lancer depuis la racine du dépôt
 
 ```sh
-cargo run --locked -p fieldcraft -- examples/thermal-5g/antenne-5g.fc
+cargo run --locked -p fieldcraft -- examples/test-dissipateur/test-dissipateur.fc
 ```
 
 1. Dans **Solve → Heat Transfer**, choisir **Midi** pour commencer par le stationnaire.
@@ -183,6 +189,29 @@ sur la température.
   réelle demanderait ses pertes, ses matériaux, l’état de ses interfaces,
   le vent et des mesures.
 
+## Test automatisé `test-dissipateur`
+
+Le test rapide ouvre le modèle sans résultats, vérifie le maillage, la taille du
+groupe **Flancs-et-fonds** et les diagnostics de **model.check**. Il fait partie
+de la suite ordinaire du moteur.
+
+```sh
+cargo test -p fieldcraft-engine --test test-dissipateur
+```
+
+Pour inclure le test lourd, lancer depuis la racine du dépôt
+
+```sh
+cargo test -p fieldcraft-engine --test test-dissipateur -- --include-ignored
+```
+
+Ce test résout **Midi** sur le modèle à 14 canaux, puis les quatre étapes sur
+la variante à enceinte unique. Il vérifie la puissance solaire absorbée, le
+transfert aux sept interfaces, le bilan de puissance à midi, les températures
+maximales de référence et les 25 instants du cycle. Il s’exécute aussi dans
+la suite lourde mensuelle. Il travaille en mémoire et conserve les fichiers
+de résultats existants. Prévoir plusieurs minutes pour le calcul complet.
+
 ## Reproduire les essais
 
 Depuis la racine du dépôt, ces commandes utilisent le fichier fourni et
@@ -190,13 +219,13 @@ Depuis la racine du dépôt, ces commandes utilisent le fichier fourni et
 configuré pour compiler ailleurs.
 
 ```sh
-cargo run --locked -p fieldcraft-cli -- run examples/thermal-5g/calcul.json
-cargo run --locked -p fieldcraft-cli -- run examples/thermal-5g/variante-pad.json
-cargo run --locked -p fieldcraft-cli -- run examples/thermal-5g/variante-enceinte.json
+cargo run --locked -p fieldcraft-cli -- run examples/test-dissipateur/calcul.json
+cargo run --locked -p fieldcraft-cli -- run examples/test-dissipateur/variante-pad.json
+cargo run --locked -p fieldcraft-cli -- run examples/test-dissipateur/variante-enceinte.json
 ```
 
-Ouvrir ensuite `target/antenne-5g-resultats.fc`, `target/antenne-5g-pad.fc` ou
-`target/antenne-5g-enceinte-unique.fc`. Le premier et le troisième contiennent
+Ouvrir ensuite `target/test-dissipateur-resultats.fc`, `target/test-dissipateur-pad.fc` ou
+`target/test-dissipateur-enceinte-unique.fc`. Le premier et le troisième contiennent
 les quatre étapes. La variante avec pad contient uniquement **Midi**.
 Pour comparer les deux traitements radiatifs, sélectionner les vues **Midi-Electronique**, **Midi-Ailettes**,
 **Nuit-Electronique**, **Banc-Electronique** ou **Cycle-24h-Electronique**.
@@ -204,7 +233,7 @@ Les variantes côté ailettes sont également disponibles.
 
 [recipe.json](recipe.json) reconstruit le fichier source sans résultats avec
 les commandes FieldCraft. La dernière commande écrit dans
-`examples/thermal-5g/antenne-5g.fc`. Enregistrer les modifications personnelles
+`examples/test-dissipateur/test-dissipateur.fc`. Enregistrer les modifications personnelles
 sous un autre nom avant de le régénérer. Les empreintes et les plans de fermeture
 utilisent les identifiants de faces et de nœuds de ce maillage. Après un changement
 des divisions, vérifier et reconstruire ces groupes et les trois ouvertures de
