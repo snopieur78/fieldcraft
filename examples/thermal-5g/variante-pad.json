@@ -1,0 +1,13 @@
+[
+  {"command":"file.open","params":{"path":"examples/thermal-5g/antenne-5g.fc"}},
+  {"command":"interaction.thermal.radiative.delete","params":{"name":"IR-jeu"}},
+  {"command":"interaction.thermal.delete","params":{"name":"Air-Commande"}},
+  {"command":"interaction.thermal","params":{"name":"Pad-Commande","surface_a":"Appui-Commande","surface_b":"Empreinte-Commande","law":"layer","thickness_mode":"geometry","conductivity":3}},
+  {"command":"model.check","params":{}},
+  {"command":"solve.heat","params":{"step":"Midi","threads":4}},
+  {"command":"results.contour","params":{"field":"temperature","step":"Midi","bands":16,"range":"auto"}},
+  {"command":"view.save","params":{"name":"Midi-Ailettes","camera":{"yaw":147,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"view.save","params":{"name":"Midi-Electronique","camera":{"yaw":-28,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"view.restore","params":{"name":"Midi-Electronique"}},
+  {"command":"file.save_as","params":{"path":"target/antenne-5g-pad.fc","results":true}}
+]

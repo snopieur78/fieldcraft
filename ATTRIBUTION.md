@@ -14,6 +14,7 @@ is committed and listed here with its exports.
 
 | File | Author | Source | Licence |
 |---|---|---|---|
+| examples/thermal-5g/recipe.json, examples/thermal-5g/antenne-5g.fc, examples/thermal-5g/calcul.json, examples/thermal-5g/variante-pad.json | FieldCraft contributors | Original analytic finned radio unit, mesh and heat transfer studies generated with FieldCraft commands | MIT OR Apache-2.0 |
 | examples/thermal-bars/recipe.json, examples/thermal-bars/deux-barres.fc | FieldCraft contributors | Original analytic two-bar heat transfer model, generated from the accompanying FieldCraft commands | MIT OR Apache-2.0 |
 | examples/thermal-solar/recipe.json, examples/thermal-solar/soleil.fc | FieldCraft contributors | Original solar plate model generated from the accompanying FieldCraft commands | MIT OR Apache-2.0 |
 | examples/thermal-enclosure/recipe.json, examples/thermal-enclosure/cube.fc, examples/thermal-enclosure/recipe-groupe.json, examples/thermal-enclosure/cube-groupe.fc | FieldCraft contributors | Original analytic radiative cavity with six independently meshed walls | MIT OR Apache-2.0 |
