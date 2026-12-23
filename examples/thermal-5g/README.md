@@ -27,11 +27,10 @@ cargo run --locked -p fieldcraft -- examples/thermal-5g/antenne-5g.fc
    rails thermostatés à 45 °C au chargement de midi. Seule cette étape impose
    une température. **Cycle-24h** lance un calcul transitoire indépendant.
 
-Dans cette version, la liste **Step** du panneau de résultats peut demander
-une déformée mécanique sur un résultat thermique. Si **Deformed Shape**
-apparaît, ouvrir directement la ligne de l’étape dans le dossier **Results**
-de l’arbre ou sélectionner une vue enregistrée avec le nom de l’étape.
-Les vues nommées par étape sont fournies par le script de calcul.
+Dans **Results → Step**, choisir l’étape à afficher ou cliquer sur son nom
+dans le dossier **Results** de l’arbre. Les vues enregistrées par le script
+de calcul permettent aussi de retrouver l’orientation associée.
+
 ## Construction du modèle
 
 Les axes X, Y, Z suivent la largeur, la profondeur et la verticale. La semelle en

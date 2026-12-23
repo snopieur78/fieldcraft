@@ -629,7 +629,7 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
             for (name, current) in &steps {
                 let label = if *current { name.clone() } else { format!("{name} (stale)") };
                 if ui.selectable_label(*name == plot.view.step, label).clicked() && *name != plot.view.step {
-                    run.push(("results.deformed", json!({"step": name})));
+                    run.push(crate::results::show_result(&app.session, name));
                 }
             }
         })
@@ -1494,7 +1494,11 @@ impl ModelApp {
     /// first solved one when none is).
     pub(crate) fn open_xy(&mut self) {
         if self.session.results_view.is_none() {
-            let _ = self.run("results.deformed", json!({}));
+            let first =
+                self.session.result_steps().min_by_key(|(_, current)| !*current).map(|(name, _)| crate::results::show_result(&self.session, name));
+            if let Some((id, params)) = first {
+                let _ = self.run(id, params);
+            }
         }
         self.xy.get_or_insert_with(Default::default);
     }
@@ -1771,6 +1775,29 @@ fn reactions_table(ui: &mut egui::Ui, r: &Value, plot: &Plot) {
 mod tests {
     use super::*;
     use crate::results;
+
+    #[test]
+    fn switching_heat_steps_and_opening_xy_use_temperature() {
+        let mut app = ModelApp::new(fieldcraft_engine::Session::default());
+        let script: Value = serde_json::from_str(include_str!("../../../examples/thermal-solar/recipe.json")).unwrap();
+        app.run_script(&script).unwrap();
+        for name in ["Midi", "Minuit", "Midi"] {
+            let (id, params) = results::show_result(&app.session, name);
+            app.run(id, params).unwrap();
+            let plot = app.plot().unwrap();
+            assert_eq!(plot.view.step, name);
+            assert_eq!(plot.view.contour, Some(Field::Temperature));
+        }
+        app.run("results.clear", json!({})).unwrap();
+        app.open_xy();
+        assert_eq!(app.plot().unwrap().view.contour, Some(Field::Temperature));
+    }
+
+    #[test]
+    fn switching_mechanical_steps_keeps_the_deformed_shape() {
+        let session = results::tests::solved_cantilever();
+        assert_eq!(results::show_result(&session, "Load"), ("results.deformed", json!({"step":"Load"})));
+    }
 
     /// "Save to step" names what it stores: the range as a multiple of U/D and in the display unit; an automatic range
     /// stores nothing.

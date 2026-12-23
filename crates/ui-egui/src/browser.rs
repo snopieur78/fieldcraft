@@ -31,6 +31,7 @@ use std::sync::Arc;
 use crate::ModelApp;
 use crate::menu::{self, Action, Target};
 use crate::parts::{self, Kind, PartMesh, Parts};
+use crate::results::show_result;
 use crate::theme::Tokens;
 use solidcraft_ui_kit as kit;
 
@@ -1871,17 +1872,6 @@ fn result_rows(app: &mut ModelApp, ui: &mut egui::Ui, tree: &mut Tree) {
     }
 }
 
-/// What opening a solved step's row shows: its deformed shape when the result has displacements, else its first look's
-/// contour (a flow's vorticity or speed, a heat step's temperature), as `ResultsView::for_result` picks it.
-fn show_result(session: &fieldcraft_engine::Session, step: &str) -> (&'static str, Value) {
-    match session.latest_result(step) {
-        Some((r, _)) if !r.kind().has_displacements() => {
-            let field = fieldcraft_engine::results::ResultsView::for_result(r, &session.model).contour;
-            ("results.contour", json!({"step": step, "field": field.map_or("none", |f| f.id())}))
-        }
-        _ => ("results.deformed", json!({"step": step})),
-    }
-}
 #[cfg(test)]
 pub(crate) mod tests {
     use egui::Pos2;
