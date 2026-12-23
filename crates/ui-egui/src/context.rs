@@ -1774,6 +1774,33 @@ mod tests {
         frame(app, ctx, vec![]);
     }
 
+    /// Exercise the actual Step dropdown. The browser has separate rows with the same names.
+    #[test]
+    fn heat_step_menu_switches_without_displacements() {
+        let ctx = egui::Context::default();
+        let mut app = ModelApp::new(fieldcraft_engine::Session::default());
+        let script = serde_json::from_str(include_str!("../../../examples/thermal-solar/recipe.json")).unwrap();
+        app.run_script(&script).unwrap();
+        app.run("results.contour", json!({"step":"Midi","field":"temperature"})).unwrap();
+        for label in ["Midi", "Minuit"] {
+            frame(&mut app, &ctx, vec![]);
+            let shapes = frame(&mut app, &ctx, vec![]);
+            let at = shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => Some(t.galley.rect.translate(t.pos.to_vec2()).center()),
+                    _ => None,
+                })
+                .max_by(|a, b| a.x.total_cmp(&b.x))
+                .expect("step label");
+            assert!(at.x > ctx.content_rect().center().x, "expected the results panel, got {at:?}");
+            click(&mut app, &ctx, at);
+        }
+        let plot = app.plot().unwrap();
+        assert_eq!(plot.view.step, "Minuit");
+        assert_eq!(plot.view.contour, Some(fieldcraft_engine::results::Field::Temperature));
+    }
+
     /// A report arriving while a form is open shows in Inspector while the form stays in its
     /// transient slot with what was typed in it.
     #[test]
