@@ -20,6 +20,19 @@ use fieldcraft_render::{DisplayMesh, Scene, Vec3};
 
 use crate::Style;
 use crate::theme::{Tokens, rgb};
+use serde_json::{Value, json};
+
+/// What opening a solved step's row shows: its deformed shape when the result has displacements, else its first look's
+/// contour (a flow's vorticity or speed, a heat step's temperature), as `ResultsView::for_result` picks it.
+pub(crate) fn show_result(session: &Session, step: &str) -> (&'static str, Value) {
+    match session.latest_result(step) {
+        Some((r, _)) if !r.kind().has_displacements() => {
+            let field = ResultsView::for_result(r, &session.model).contour;
+            ("results.contour", json!({"step": step, "field": field.map_or("none", |f| f.id())}))
+        }
+        _ => ("results.deformed", json!({"step": step})),
+    }
+}
 
 /// Animation frames per cycle, and the cycle's length in seconds.
 pub const FRAMES: u64 = 24;

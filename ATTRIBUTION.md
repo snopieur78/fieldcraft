@@ -14,6 +14,8 @@ is committed and listed here with its exports.
 
 | File | Author | Source | Licence |
 |---|---|---|---|
+| examples/test-dissipateur/recipe.json, examples/test-dissipateur/test-dissipateur.fc, examples/test-dissipateur/calcul.json, examples/test-dissipateur/variante-pad.json, examples/test-dissipateur/variante-enceinte.json | FieldCraft contributors | Original analytic finned radio unit, mesh and heat transfer studies generated with FieldCraft commands | MIT OR Apache-2.0 |
+| examples/test-dissipateur/bilan/bilan.html, examples/test-dissipateur/bilan/cooler.png, examples/test-dissipateur/bilan/mesh.png, examples/test-dissipateur/bilan/rf.png, examples/test-dissipateur/bilan/temperatures.csv, examples/test-dissipateur/bilan/temperatures-pad.csv | FieldCraft contributors | Original thermal study summary, FieldCraft renders and numerical results for the finned heat sink | MIT OR Apache-2.0 |
 | examples/thermal-bars/recipe.json, examples/thermal-bars/deux-barres.fc | FieldCraft contributors | Original analytic two-bar heat transfer model, generated from the accompanying FieldCraft commands | MIT OR Apache-2.0 |
 | examples/thermal-solar/recipe.json, examples/thermal-solar/soleil.fc | FieldCraft contributors | Original solar plate model generated from the accompanying FieldCraft commands | MIT OR Apache-2.0 |
 | examples/thermal-enclosure/recipe.json, examples/thermal-enclosure/cube.fc, examples/thermal-enclosure/recipe-groupe.json, examples/thermal-enclosure/cube-groupe.fc | FieldCraft contributors | Original analytic radiative cavity with six independently meshed walls | MIT OR Apache-2.0 |

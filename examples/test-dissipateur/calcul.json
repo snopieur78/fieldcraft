@@ -1,0 +1,22 @@
+[
+  {"command":"file.open","params":{"path":"examples/test-dissipateur/test-dissipateur.fc"}},
+  {"command":"model.check","params":{}},
+  {"command":"solve.heat","params":{"step":"Midi","threads":4}},
+  {"command":"solve.heat","params":{"step":"Nuit","threads":4}},
+  {"command":"solve.heat","params":{"step":"Banc","threads":4}},
+  {"command":"solve.heat","params":{"step":"Cycle-24h","threads":4}},
+  {"command":"results.contour","params":{"field":"temperature","step":"Midi","bands":16,"range":"auto"}},
+  {"command":"view.save","params":{"name":"Midi-Ailettes","camera":{"yaw":147,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"view.save","params":{"name":"Midi-Electronique","camera":{"yaw":-28,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"results.contour","params":{"field":"temperature","step":"Nuit","bands":16,"range":"auto"}},
+  {"command":"view.save","params":{"name":"Nuit-Ailettes","camera":{"yaw":147,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"view.save","params":{"name":"Nuit-Electronique","camera":{"yaw":-28,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"results.contour","params":{"field":"temperature","step":"Banc","bands":16,"range":"auto"}},
+  {"command":"view.save","params":{"name":"Banc-Ailettes","camera":{"yaw":147,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"view.save","params":{"name":"Banc-Electronique","camera":{"yaw":-28,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"results.contour","params":{"field":"temperature","step":"Cycle-24h","bands":16,"range":"auto"}},
+  {"command":"view.save","params":{"name":"Cycle-24h-Ailettes","camera":{"yaw":147,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"view.save","params":{"name":"Cycle-24h-Electronique","camera":{"yaw":-28,"pitch":16,"target":{"center_of":"bbox"},"fit":true},"results":true}},
+  {"command":"view.restore","params":{"name":"Midi-Electronique"}},
+  {"command":"file.save_as","params":{"path":"target/test-dissipateur-resultats.fc","results":true}}
+]
