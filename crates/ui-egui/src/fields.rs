@@ -372,11 +372,12 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 300.0))), ..Default::default() };
-        let out = ctx.run_ui(raw, |ui| {
+        let mut out = ctx.run_ui(raw, |ui| {
             let s = crate::form::style(&crate::theme::Tokens::get(true), 120.0);
             row(ui, &s, "Plain", false, "Its help", |_| ());
             pictured_row(ui, &s, "Pictured", false, "Its help", "grid.cell_size", |_| ());
         });
+        out.textures_delta.clear();
         // The description of the label's node, as the frame hands it to the platform (a label's text is its node's value).
         let described = |label: &str| {
             let mut nodes = out.platform_output.accesskit_update.iter().flat_map(|update| update.nodes.iter().map(|(_, node)| node));
