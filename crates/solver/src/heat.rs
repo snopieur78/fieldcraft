@@ -75,7 +75,6 @@ use fieldcraft_model::{
 use crate::cholesky::{Factor, FactorError, UpperColumns};
 use crate::constraints::{Budget, Reduction, Row};
 use crate::contact::thickness;
-use crate::ordering::fill_reducing_order;
 use crate::sparse::{Csr, ElementMatrix, NodeGraph, Scatter, add_block};
 use crate::system::hold;
 use crate::tie::{TieFace, TieNodes, rows_of};
@@ -856,9 +855,8 @@ fn run(model: &Model, resolved: &Resolved, step: &Step, limits: &Limits) -> Resu
     let mut values: Vec<f64> = if followed.is_empty() { Vec::new() } else { fixed.iter().map(|v| v.unwrap_or(0.0)).collect() };
     let prescribed_any = fixed.iter().any(Option::is_some);
     let held = fixed.iter().flatten().fold(0.0_f64, |m, v| m.max(*v));
-    let order = fill_reducing_order(&mesh.xyz, &graph.adjacency);
     let budget = Budget { max_bytes: limits.max_factor_entries.saturating_mul(8), pattern_entries: graph.entries(&mesh.layout), matrices: 1 };
-    let eqs = Reduction::new(&mesh.layout, std::iter::empty(), &order, &rows, |_| Ok(fixed), budget)?;
+    let eqs = Reduction::ordered(&mesh.layout, std::iter::empty(), &graph, &mesh.xyz, &rows, |_| Ok(fixed), budget)?;
     if eqs.neq() == 0 {
         return Err(Error::Invalid("every temperature is prescribed; there is nothing to solve".into()));
     }

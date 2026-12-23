@@ -382,6 +382,14 @@ fn field(f: &Field, v: &mut Value, parent: &Value, path: &str, leaf: &mut dyn Le
             }
             Ok(())
         }
+        Kind::RefMap { item, .. } => {
+            if let Value::Object(items) = v {
+                for (name, x) in items.iter_mut() {
+                    field(item, x, holder, &format!("{path}/{name}"), leaf, depth + 1)?;
+                }
+            }
+            Ok(())
+        }
         Kind::NameOrValue { value, .. } if !v.is_string() => field(value, v, holder, path, leaf, depth + 1),
         Kind::Seq(items) => {
             if let Value::Array(entries) = v {
@@ -941,6 +949,7 @@ const GEOMETRY_REPLIES: &[(&str, Numbers)] = &[
     ("mesh.cells", MESHED),
     ("mesh.hex.extrude", &[("/volume", Dim::Of(Quantity::Volume)), ("/max_target_gap", Dim::Length)]),
     ("mesh.node.merge", &[("/tolerance", Dim::Length)]),
+    ("mesh.member.array", &[("/delta", Dim::Length)]),
     ("mesh.check.duplicates", &[("/tolerance", Dim::Length), ("/coincident/*/2", Dim::Length)]),
     (
         "mesh.node.move",

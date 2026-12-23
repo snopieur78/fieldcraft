@@ -89,6 +89,10 @@ pub const SET: &[Field] = &[
         .hint("element:edge, e.g. 1-20:3"),
 ];
 
+/// One load's load path in a nonlinear static step's `load_paths`: rows of step fraction (0 to 1)
+/// and load factor.
+const LOAD_PATH: Field = table("path", "Load path", D::None, &["fraction", "factor"], fieldcraft_model::MAX_LOAD_PATH_POINTS);
+
 const ELASTIC: Field = variants(
     "elastic",
     "Elasticity",
@@ -1665,6 +1669,9 @@ const PROCEDURE: Field = variants(
                 table("load_path", "Load path", D::None, &["fraction", "factor"], fieldcraft_model::MAX_LOAD_PATH_POINTS)
                     .help("How the load factor varies through the step: rows of step fraction (0 to 1) and load factor; a linear ramp when empty.")
                     .hint("a ramp when empty"),
+                reference_map("load_paths", "Load paths per load", C::Load, &LOAD_PATH, fieldcraft_model::MAX_LOAD_PATHS).help(
+                    "A load path of its own for each load named (rows of step fraction and factor); the other loads follow the load path above. Use one or the other: a step with both is refused.",
+                ),
                 group(
                     "imperfection",
                     "Imperfection",
@@ -2438,9 +2445,33 @@ const FEATURE_ANGLE: Field = range("feature_angle", "Feature angle", D::Degree, 
     .help("Edges where faces meet at more than this angle are kept as sharp features.")
     .hint("45");
 
+const INTERFACE_PAIR: &[Field] = &[
+    text("name", "Interface set").help("Name of the geometry set containing both sides. Several pairs may share this name.").req(),
+    group("a", "First CAD face", FACE_ROW).help("The face on the first material region.").req(),
+    group("b", "Second CAD face", FACE_ROW).help("The matching face on the neighboring material region.").req(),
+];
+
 pub const TET: &[Field] = &[
     BODY,
     BODIES,
+    variants(
+        "meshing",
+        "Body meshing",
+        &[
+            variant("automatic", "Automatic", &[rows_up_to("interfaces", "Named interfaces", INTERFACE_PAIR, super::tet_join::MAX_PAIRS)
+                .help("Optionally name pairs of entire faces. A set is created only when all its pairs match node for node.")]),
+            variant("independent", "Independent", &[]),
+            variant(
+                "together",
+                "Mesh together",
+                &[rows_up_to("interfaces", "Material interfaces", INTERFACE_PAIR, super::tet_join::MAX_PAIRS)
+                    .help("Select opposing planar faces with the same boundary. Each participating body is regenerated with linear tetrahedra.")
+                    .req()],
+            ),
+        ],
+    )
+    .help("Automatic mode tries to join touching faces and reports any that stay separate. Independent mode keeps bodies separate. Mesh together requires matching Tet4 faces or cancels the operation. Leave the body selection empty or list the paired bodies. The finer body target and local sizes apply on each interface. Exact and minimum divisions apply to straight rim edges.")
+    .def(r#"{"type":"automatic"}"#),
     positive("size", "Element size", D::Length)
         .help("Target element edge length. Several elements through the thinnest wall are needed for accurate stresses.")
         .hint("the global size, else 1/20 of the diagonal"),
@@ -3027,6 +3058,11 @@ pub const MEMBER_CREATE: &[Field] = &[
     choice("kind", "Element kind", &[("beam2", "Beam"), ("rod2", "Rod")])
         .help("Beam for bending and axial stiffness; rod for axial stiffness.")
         .req(),
+];
+pub const MEMBER_ARRAY: &[Field] = &[
+    reference("set", "Element set", C::Set).help("Element set of line elements to copy.").req(),
+    xyz("delta", "Delta", D::Length).help("Translation vector between consecutive copies.").req(),
+    int("count", "Copies", 1, fieldcraft_model::MAX_ELEMENTS as i64).help("Number of translated copies to create.").req(),
 ];
 
 pub const ELEMENT_ADD: &[Field] = &[
