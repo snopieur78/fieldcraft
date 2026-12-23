@@ -126,6 +126,44 @@ de cette étape quand elle est sélectionnée. Utiliser une courbe XY de tempér
 au nœud 30014 pour suivre la carte. Les lois de convection du cycle et de
 **Midi** diffèrent, et le cycle tient compte de l’inertie thermique.
 
+### Variante avec une seule enceinte côté ailettes
+
+Dans le cas initial, chaque ailette opaque court sur toute la hauteur et sépare
+deux canaux voisins. Les parois des canaux ne se voient donc pas directement
+d’un canal à l’autre. Cette décomposition simplifie les ouvertures et donne un
+bilan par canal. Elle traite cependant les deux flancs extérieurs et les bandes
+de semelle adjacentes comme entièrement dégagés. En réalité, ils se voient.
+
+La variante **IR-Dissipateur** utilise un seul groupe **Peau-dissipateur**.
+Il contient les 30 flancs, les 15 nez et toute la semelle visible côté ailettes,
+y compris les deux marges de 8 et 12 mm. L’ensemble couvre 10 500 faces,
+soit 1,080 m². Les chants en haut et en bas et les côtés de la semelle restent
+dans **IR-chants** sur **Tranches**. Le rayonnement du jeu sous la carte reste
+indépendant. Aucune face de la peau ne rayonne une seconde fois vers l’ambiance.
+
+L’enceinte s’étend 12 mm au-delà des nez. Les ouvertures noires à 35 °C
+occupent les cinq côtés libres. Leurs 392 polygones de fermeture sont créés
+par le script. Les 352 nœuds auxiliaires portent uniquement la géométrie
+des ouvertures. Le calcul conserve 30 639 inconnues thermiques. Les groupes
+de convection et la projection solaire restent identiques au cas initial.
+
+| Grandeur | 14 canaux et marges dégagées | Enceinte unique |
+|---|---:|---:|
+| Maximum stationnaire à midi | 115,35 °C | 115,82 °C |
+| Maximum stationnaire de nuit | 102,69 °C | 103,08 °C |
+| Maximum sur banc | 75,07 °C | 75,07 °C |
+| Rayonnement net vers l’extérieur à midi, chants compris | 166,72 W | 163,65 W |
+
+Un calcul de contrôle avec les 14 canaux et deux enceintes supplémentaires
+pour les marges donne 115,80 °C à midi. À 0,02 °C près, il retrouve le résultat
+de l’enceinte commune. L’écart avec le cas initial vient donc surtout des marges.
+Le découpage des ouvertures compte aussi. À 2 048 rayons par facette, passer
+de 1 à 10 bandes sur la hauteur des ouvertures latérales et frontale réduit
+le défaut maximal brut des facteurs de vue de 55,2 % à 11,1 % et fait passer
+le maximum de 115,84 à 115,82 °C. Cet indicateur mesure le défaut de fermeture
+des sommes de facteurs de vue avant équilibrage. Il ne chiffre pas l’erreur
+sur la température.
+
 ### Sensibilité numérique
 
 - Les 14 enceintes utilisent 2 048 rayons par facette. Le défaut maximal brut
@@ -154,10 +192,13 @@ configuré pour compiler ailleurs.
 ```sh
 cargo run --locked -p fieldcraft-cli -- run examples/thermal-5g/calcul.json
 cargo run --locked -p fieldcraft-cli -- run examples/thermal-5g/variante-pad.json
+cargo run --locked -p fieldcraft-cli -- run examples/thermal-5g/variante-enceinte.json
 ```
 
-Ouvrir ensuite `target/antenne-5g-resultats.fc` ou `target/antenne-5g-pad.fc`.
-Dans le premier, sélectionner les vues **Midi-Electronique**, **Midi-Ailettes**,
+Ouvrir ensuite `target/antenne-5g-resultats.fc`, `target/antenne-5g-pad.fc` ou
+`target/antenne-5g-enceinte-unique.fc`. Le premier et le troisième contiennent
+les quatre étapes. La variante avec pad contient uniquement **Midi**.
+Pour comparer les deux traitements radiatifs, sélectionner les vues **Midi-Electronique**, **Midi-Ailettes**,
 **Nuit-Electronique**, **Banc-Electronique** ou **Cycle-24h-Electronique**.
 Les variantes côté ailettes sont également disponibles.
 
