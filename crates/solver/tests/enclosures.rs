@@ -432,6 +432,7 @@ fn tube_end_mirror_and_time_dependent_ambient_conserve_transient_energy() {
             vec![enclosure::Closure { rim: Some(1), ..mirror() }, enclosure::Closure { rim: Some(2), temperature: None, history, ..ambient(300.) }],
         );
         let r = solve_heat(&g.model, None, &Limits::default()).unwrap();
+        assert_eq!(r.history.as_ref().unwrap().upper, Some(500.));
         let b = r.last_increment.unwrap();
         assert!(b.stored > 0. && (b.stored - b.supplied).abs() < 1e-5, "{b:?}");
         assert!(r.frames.last().unwrap().iter().all(|t| *t > 300.));

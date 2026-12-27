@@ -29,7 +29,12 @@ impl Cache {
         if slot.as_ref().is_some_and(|c| c.revision == revision && c.sets == *sets) {
             return;
         }
-        *slot = s.region_display().map(|mesh| Self { revision, sets: sets.clone(), index: Arc::new(Index::new(&s.model, &mesh)), mesh });
+        *slot = s.region_display_with_hidden().map(|(mesh, hidden)| Self {
+            revision,
+            sets: sets.clone(),
+            index: Arc::new(Index::new(&s.model, &mesh, &hidden)),
+            mesh,
+        });
     }
 }
 
@@ -52,7 +57,7 @@ fn candidates(m: &fieldcraft_model::Model) -> impl Iterator<Item = &String> {
                 .geometry
                 .iter()
                 .any(|g| regions.iter().any(|tag| if g.entity == fieldcraft_model::Entity::Body { g.body == tag.body } else { g.selects(tag) }));
-        eligible.then_some(name)
+        (eligible && set.stale.is_none()).then_some(name)
     })
 }
 
@@ -182,6 +187,9 @@ mod tests {
         assert!(p.contour.is_some());
         assert!(!p.display.tris.is_empty());
         assert!(p.display.tris.iter().all(|t| t.element == 1));
+        // Shared edges belong only to the isolated element while the mask is active.
+        let edges: Vec<_> = (1..=12).map(|edge| crate::selection::Item::Edge(fieldcraft_model::ElementEdge { element: 1, edge })).collect();
+        app.with_picker(|picker| assert_eq!(picker.every_owner(edges.clone()), edges));
         app.run("results.modes", json!({"mode":1})).unwrap();
         assert_eq!(app.plot().unwrap().display.nodes.len(), p.display.nodes.len());
     }

@@ -35,7 +35,7 @@ struct Link {
 pub(super) struct BoxExchange {
     name: String,
     groups: Vec<String>,
-    openings: Vec<Closure>,
+    pub(super) openings: Vec<Closure>,
     patches: Vec<Patch>,
     links: Vec<Link>,
     raw_error: f64,
