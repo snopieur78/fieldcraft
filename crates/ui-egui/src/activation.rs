@@ -18,7 +18,7 @@ pub fn choices(model: &Model, command: &str, fields: &Map<String, Value>) -> Opt
         }
         match (command, kind) {
             (BC, "temperature") | (LOAD, "surface_flux" | "solar_flux" | "convection" | "radiation" | "heat_source") => p.is_thermal(),
-            (LOAD, "temperature") => {
+            (LOAD, "temperature" | "temperature_field") => {
                 matches!(p, Procedure::Static {} | Procedure::Buckle { .. } | Procedure::NonlinearStatic(_) | Procedure::ExplicitDynamic(_))
             }
             (BC, "magnetic_potential") | (LOAD, "current_density") => p.is_magnetostatic(),
@@ -133,6 +133,8 @@ mod tests {
         fields.insert("type".into(), json!("temperature"));
         preselect(&app.session.model, LOAD, &mut fields);
         assert_eq!(fields.get("activate_in"), Some(&json!("Stress")));
+        fields.insert("type".into(), json!("temperature_field"));
+        assert_eq!(choices(&app.session.model, LOAD, &fields).unwrap(), ["Stress"]);
         fields.insert("type".into(), json!("heat_source"));
         preselect(&app.session.model, LOAD, &mut fields);
         assert!(!fields.contains_key("activate_in"));

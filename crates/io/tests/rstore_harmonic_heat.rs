@@ -119,6 +119,7 @@ fn heat() -> HeatResult {
         stats: Stats { dofs: 4, equations: 4, factor_entries: 10, lanczos_vectors: 0 },
         warnings: vec!["heat warning".into()],
         table_ranges: Vec::new(),
+        history: None,
     }
 }
 
@@ -141,6 +142,7 @@ fn heat_transient() -> HeatResult {
         stats: Stats::default(),
         warnings: Vec::new(),
         table_ranges: Vec::new(),
+        history: None,
     }
 }
 

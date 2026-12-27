@@ -55,6 +55,11 @@ impl Session {
 
     /// Rebuild the skin so internal faces become visible. Drop loose nodes too.
     pub fn region_display(&self) -> Option<DisplayMesh> {
+        self.region_display_with_hidden().map(|(mesh, _)| mesh)
+    }
+
+    /// Build the skin and its visibility mask together so shared edges have only visible owners.
+    pub fn region_display_with_hidden(&self) -> Option<(DisplayMesh, BTreeSet<u32>)> {
         let region = self.result_region()?;
         let hidden = self.result_hidden_elements();
         let mut d = DisplayMesh::from_model_hiding(&self.model, &hidden);
@@ -65,7 +70,7 @@ impl Session {
         for n in &d.nodes {
             d.bounds.add(n.p);
         }
-        Some(d)
+        Some((d, hidden))
     }
 }
 
@@ -87,6 +92,9 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     sets.dedup();
     let mut elements = BTreeSet::new();
     for name in &sets {
+        if let Some(why) = s.model.set(name).and_then(|set| set.stale.as_deref()) {
+            return Err(EngineError::Params(format!("Group '{name}' is stale: {why}. Define it again before filtering results.")));
+        }
         let group = s.model.resolve_set(name)?;
         if group.elements.is_empty() {
             return Err(EngineError::Params(format!("Group '{}' has no elements. Choose an element or body group.", fieldcraft_model::short(name))));
@@ -113,6 +121,20 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn remeshed_labels_cannot_silently_select_other_results() {
+        let mut s = Session::default();
+        let recipe: Value = serde_json::from_str(include_str!("../../../../examples/thermal-bars/recipe.json")).unwrap();
+        s.run_script(&recipe).unwrap();
+        s.model.add_set("Old", fieldcraft_model::Set { elements: vec![1], ..Default::default() }).unwrap();
+        s.model.mark_sets_stale(&["Old".into()], "remeshed");
+        s.execute("results.contour", &json!({"step":"Thermique","field":"temperature"})).unwrap();
+        s.execute("results.region", &json!({"sets":["Barre-A"]})).unwrap();
+        let error = s.execute("results.region", &json!({"sets":["Old"]})).unwrap_err();
+        assert!(error.to_string().contains("stale"), "{error}");
+        assert_eq!(s.result_region().unwrap().sets, ["Barre-A"]);
+    }
+
     #[test]
     fn union_is_temporary_atomic_and_respects_the_mesh() {
         let mut s = Session::default();
